@@ -1,0 +1,6 @@
+{
+  "name": "Луна",
+  "description": "Трекер менструального цикла в нежно-розовых и кремовых тонах с расчётом овуляции, настраиваемыми уведомлениями и синхронизацией с партнёром через ваш сервер на ПК.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

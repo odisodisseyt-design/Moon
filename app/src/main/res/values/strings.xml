@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Луна</string>
+    <string name="powered_by_prefix">POWERED BY </string>
+    <string name="powered_by_brand">ARGO</string>
+    <string name="nav_today">Сегодня</string>
+    <string name="nav_calendar">Календарь</string>
+    <string name="nav_partner">Партнёр</string>
+    <string name="nav_analysis">Анализ</string>
+    <string name="nav_settings">Настройки</string>
+    <string name="cd_settings">Открыть настройки</string>
+    <string name="cd_notifications">Открыть уведомления</string>
+    <string name="cd_quick_add">Отметить самочувствие и месячные</string>
+    <string name="cd_previous_month">Предыдущий месяц</string>
+    <string name="cd_next_month">Следующий месяц</string>
+    <string name="cd_back">Назад</string>
+    <string name="cd_close">Закрыть</string>
+    <string name="cd_share_invite">Отправить приглашение партнёру</string>
+    <string name="cd_copy_code">Скопировать код пары</string>
+    <string name="notification_channel_cycle_name">Напоминания о цикле</string>
+    <string name="notification_channel_cycle_desc">Уведомления о скором начале менструации, овуляции и событиях партнёра</string>
+    <string name="notification_channel_updates_name">Обновления приложения</string>
+    <string name="notification_channel_updates_desc">Сообщения о выходе новых версий приложения на GitHub</string>
+    <string name="error_network_unavailable">Не удалось связаться с сервером на ПК. Проверьте адрес и Wi-Fi.</string>
+    <string name="error_invalid_server_url">Укажите корректный адрес сервера (http:// или https://).</string>
+</resources>

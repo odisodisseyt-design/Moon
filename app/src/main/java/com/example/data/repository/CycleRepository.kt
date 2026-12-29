@@ -1,0 +1,291 @@
+package com.example.data.repository
+
+import com.example.data.local.CycleDao
+import com.example.data.local.CyclePeriodEntity
+import com.example.data.local.DailyLogEntity
+import com.example.data.local.PartnerSnapshotEntity
+import com.example.data.local.UserPreferencesRepository
+import com.example.domain.calculator.CycleCalculator
+import com.example.domain.calculator.DayLogSnapshot
+import com.example.domain.calculator.PeriodInterval
+import com.example.domain.model.CycleDate
+import com.example.domain.model.FlowIntensity
+import com.example.domain.model.MoodOption
+import com.example.domain.model.SymptomOption
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+class CycleRepository(
+    private val dao: CycleDao,
+    private val preferencesRepository: UserPreferencesRepository,
+) {
+    val periodsFlow: Flow<List<PeriodInterval>> = dao.observePeriods().map { list ->
+        list.map { PeriodInterval(it.startEpochDay, it.endEpochDay) }
+    }
+
+    val logsFlow: Flow<Map<Long, DayLogSnapshot>> = dao.observeDailyLogs().map { entities ->
+        entities.associate { entity ->
+            entity.epochDay to entity.toSnapshot()
+        }
+    }
+
+    val partnerSnapshotFlow: Flow<PartnerSnapshotEntity?> = dao.observeLatestPartnerSnapshot()
+
+    suspend fun seedInitialPeriodIfNeeded(startEpochDay: Long, periodLength: Int) {
+        val existing = dao.getPeriodsOnce()
+        if (existing.isEmpty()) {
+            val safeLen = periodLength.coerceIn(2, 10)
+            dao.insertPeriod(
+                CyclePeriodEntity(
+                    startEpochDay = startEpochDay,
+                    endEpochDay = startEpochDay + (safeLen - 1),
+                )
+            )
+        }
+    }
+
+    suspend fun startPeriodToday(today: CycleDate = CycleDate.today()) {
+        val prefs = preferencesRepository.getSnapshot()
+        val todayEpoch = today.toEpochDay()
+        val safePeriodLen = CycleCalculator.normalizePeriodLength(
+            prefs.cycleSettings.periodLength,
+            prefs.cycleSettings.cycleLength
+        )
+
+        val existing = dao.getPeriodsOnce()
+        val overlapping = existing.firstOrNull { todayEpoch in it.startEpochDay..it.endEpochDay }
+        if (overlapping == null) {
+            dao.insertPeriod(
+                CyclePeriodEntity(
+                    startEpochDay = todayEpoch,
+                    endEpochDay = todayEpoch + (safePeriodLen - 1),
+                )
+            )
+        }
+
+        val existingLog = dao.getDailyLog(todayEpoch)
+        dao.upsertDailyLog(
+            DailyLogEntity(
+                epochDay = todayEpoch,
+                isPeriodDay = true,
+                moodCodesCsv = existingLog?.moodCodesCsv ?: "",
+                symptomCodesCsv = existingLog?.symptomCodesCsv ?: "",
+                note = existingLog?.note ?: "",
+                flowCode = existingLog?.flowCode ?: FlowIntensity.MEDIUM.code,
+                waterGlasses = existingLog?.waterGlasses ?: 0,
+                sleepHours = existingLog?.sleepHours ?: 0,
+                basalTempCelsius = existingLog?.basalTempCelsius,
+                updatedAtMillis = System.currentTimeMillis(),
+            )
+        )
+
+        preferencesRepository.updateCycleSettings(
+            cycleLength = prefs.cycleSettings.cycleLength,
+            periodLength = prefs.cycleSettings.periodLength,
+            lastPeriodStartEpochDay = todayEpoch,
+        )
+    }
+
+    suspend fun endPeriodToday(today: CycleDate = CycleDate.today()) {
+        val todayEpoch = today.toEpochDay()
+        val existing = dao.getPeriodsOnce()
+        val active = existing.firstOrNull { todayEpoch in it.startEpochDay..it.endEpochDay }
+        if (active != null) {
+            if (todayEpoch > active.startEpochDay) {
+                dao.insertPeriod(active.copy(endEpochDay = todayEpoch - 1))
+            } else {
+                // Завершение в 1-й день удаляет сегодняшнюю запись целиком
+                dao.deletePeriodById(active.id)
+                val prefs = preferencesRepository.getSnapshot()
+                if (prefs.cycleSettings.lastPeriodStartEpochDay == active.startEpochDay) {
+                    val previousStart = existing
+                        .filter { it.id != active.id && it.startEpochDay < todayEpoch }
+                        .maxByOrNull { it.startEpochDay }
+                        ?.startEpochDay
+                        ?: today.minusDays(22).toEpochDay()
+                    preferencesRepository.updateCycleSettings(
+                        cycleLength = prefs.cycleSettings.cycleLength,
+                        periodLength = prefs.cycleSettings.periodLength,
+                        lastPeriodStartEpochDay = previousStart,
+                    )
+                }
+            }
+        }
+        val existingLog = dao.getDailyLog(todayEpoch)
+        if (existingLog != null && existingLog.isPeriodDay) {
+            dao.upsertDailyLog(
+                existingLog.copy(
+                    isPeriodDay = false,
+                    flowCode = FlowIntensity.NONE.code,
+                    updatedAtMillis = System.currentTimeMillis(),
+                )
+            )
+        }
+    }
+
+    suspend fun togglePeriodDay(date: CycleDate) {
+        val epoch = date.toEpochDay()
+        val existing = dao.getPeriodsOnce()
+        val matching = existing.firstOrNull { epoch in it.startEpochDay..it.endEpochDay }
+        val log = dao.getDailyLog(epoch)
+
+        if (matching != null) {
+            when {
+                matching.startEpochDay == matching.endEpochDay -> dao.deletePeriodById(matching.id)
+                epoch == matching.startEpochDay -> dao.insertPeriod(matching.copy(startEpochDay = epoch + 1))
+                epoch == matching.endEpochDay -> dao.insertPeriod(matching.copy(endEpochDay = epoch - 1))
+                else -> {
+                    dao.insertPeriod(matching.copy(endEpochDay = epoch - 1))
+                    dao.insertPeriod(CyclePeriodEntity(startEpochDay = epoch + 1, endEpochDay = matching.endEpochDay))
+                }
+            }
+            if (log != null) {
+                dao.upsertDailyLog(
+                    log.copy(
+                        isPeriodDay = false,
+                        flowCode = FlowIntensity.NONE.code,
+                        updatedAtMillis = System.currentTimeMillis(),
+                    )
+                )
+            }
+        } else {
+            val prefs = preferencesRepository.getSnapshot()
+            // Если рядом есть интервалы (вчера и/или завтра), объединяем их в один непрерывный цикл
+            val adjacentBefore = existing.firstOrNull { it.endEpochDay == epoch - 1 }
+            val adjacentAfter = existing.firstOrNull { it.startEpochDay == epoch + 1 }
+            when {
+                adjacentBefore != null && adjacentAfter != null && adjacentBefore.id != adjacentAfter.id -> {
+                    dao.insertPeriod(adjacentBefore.copy(endEpochDay = adjacentAfter.endEpochDay))
+                    dao.deletePeriodById(adjacentAfter.id)
+                }
+                adjacentBefore != null -> dao.insertPeriod(adjacentBefore.copy(endEpochDay = epoch))
+                adjacentAfter != null -> dao.insertPeriod(adjacentAfter.copy(startEpochDay = epoch))
+                else -> dao.insertPeriod(CyclePeriodEntity(startEpochDay = epoch, endEpochDay = epoch))
+            }
+            dao.upsertDailyLog(
+                DailyLogEntity(
+                    epochDay = epoch,
+                    isPeriodDay = true,
+                    moodCodesCsv = log?.moodCodesCsv ?: "",
+                    symptomCodesCsv = log?.symptomCodesCsv ?: "",
+                    note = log?.note ?: "",
+                    flowCode = log?.flowCode?.takeIf { it != FlowIntensity.NONE.code } ?: FlowIntensity.MEDIUM.code,
+                    waterGlasses = log?.waterGlasses ?: 0,
+                    sleepHours = log?.sleepHours ?: 0,
+                    basalTempCelsius = log?.basalTempCelsius,
+                    updatedAtMillis = System.currentTimeMillis(),
+                )
+            )
+            if (epoch > prefs.cycleSettings.lastPeriodStartEpochDay && adjacentBefore == null) {
+                preferencesRepository.updateCycleSettings(
+                    cycleLength = prefs.cycleSettings.cycleLength,
+                    periodLength = prefs.cycleSettings.periodLength,
+                    lastPeriodStartEpochDay = epoch,
+                )
+            }
+        }
+    }
+
+    suspend fun markPeriodStartOnDate(startDate: CycleDate) {
+        val prefs = preferencesRepository.getSnapshot()
+        val startEpoch = startDate.toEpochDay()
+        val safePeriodLen = CycleCalculator.normalizePeriodLength(
+            prefs.cycleSettings.periodLength,
+            prefs.cycleSettings.cycleLength,
+        )
+        val endEpoch = startEpoch + (safePeriodLen - 1)
+        val existing = dao.getPeriodsOnce()
+        val overlaps = existing.any { startEpoch <= it.endEpochDay && endEpoch >= it.startEpochDay }
+        if (!overlaps) {
+            dao.insertPeriod(CyclePeriodEntity(startEpochDay = startEpoch, endEpochDay = endEpoch))
+        }
+        if (startEpoch >= prefs.cycleSettings.lastPeriodStartEpochDay) {
+            preferencesRepository.updateCycleSettings(
+                cycleLength = prefs.cycleSettings.cycleLength,
+                periodLength = prefs.cycleSettings.periodLength,
+                lastPeriodStartEpochDay = startEpoch,
+            )
+        }
+    }
+
+    suspend fun saveDayMoodAndSymptoms(
+        date: CycleDate,
+        moods: List<MoodOption>,
+        symptoms: List<SymptomOption>,
+        note: String,
+        flowIntensity: FlowIntensity = FlowIntensity.NONE,
+        waterGlasses: Int = 0,
+        sleepHours: Int = 0,
+        basalTempCelsius: Float? = null,
+    ) {
+        val epoch = date.toEpochDay()
+        val existing = dao.getDailyLog(epoch)
+        val periods = dao.getPeriodsOnce()
+        val isPeriod = existing?.isPeriodDay ?: periods.any { epoch in it.startEpochDay..it.endEpochDay }
+        dao.upsertDailyLog(
+            DailyLogEntity(
+                epochDay = epoch,
+                isPeriodDay = isPeriod,
+                moodCodesCsv = moods.joinToString(",") { it.code },
+                symptomCodesCsv = symptoms.joinToString(",") { it.code },
+                note = note.trim().take(240),
+                flowCode = if (isPeriod) flowIntensity.code else FlowIntensity.NONE.code,
+                waterGlasses = waterGlasses.coerceIn(0, 12),
+                sleepHours = sleepHours.coerceIn(0, 16),
+                basalTempCelsius = basalTempCelsius?.takeIf { it.isFinite() }?.coerceIn(35.0f, 39.5f),
+                updatedAtMillis = System.currentTimeMillis(),
+            )
+        )
+    }
+
+    suspend fun incrementTodayWater(delta: Int, today: CycleDate = CycleDate.today()) {
+        val epoch = today.toEpochDay()
+        val existing = dao.getDailyLog(epoch)
+        val nextWater = ((existing?.waterGlasses ?: 0) + delta).coerceIn(0, 12)
+        if (existing != null) {
+            dao.upsertDailyLog(
+                existing.copy(
+                    waterGlasses = nextWater,
+                    updatedAtMillis = System.currentTimeMillis(),
+                )
+            )
+        } else {
+            val periods = dao.getPeriodsOnce()
+            val isPeriod = periods.any { epoch in it.startEpochDay..it.endEpochDay }
+            dao.upsertDailyLog(
+                DailyLogEntity(
+                    epochDay = epoch,
+                    isPeriodDay = isPeriod,
+                    waterGlasses = nextWater,
+                    updatedAtMillis = System.currentTimeMillis(),
+                )
+            )
+        }
+    }
+
+    suspend fun savePartnerSnapshot(snapshot: PartnerSnapshotEntity) {
+        dao.upsertPartnerSnapshot(snapshot)
+    }
+
+    suspend fun clearPartnerSnapshot() {
+        dao.clearPartnerSnapshots()
+    }
+
+    private fun DailyLogEntity.toSnapshot(): DayLogSnapshot {
+        val moods = moodCodesCsv.split(",")
+            .mapNotNull { code -> MoodOption.fromCode(code.trim()) }
+        val symptoms = symptomCodesCsv.split(",")
+            .mapNotNull { code -> SymptomOption.fromCode(code.trim()) }
+        return DayLogSnapshot(
+            epochDay = epochDay,
+            isPeriodDay = isPeriodDay,
+            moods = moods,
+            symptoms = symptoms,
+            note = note,
+            flowIntensity = FlowIntensity.fromCode(flowCode),
+            waterGlasses = waterGlasses,
+            sleepHours = sleepHours,
+            basalTempCelsius = basalTempCelsius,
+        )
+    }
+}

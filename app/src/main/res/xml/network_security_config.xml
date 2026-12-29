@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Разрешает подключение к локальному серверу пользователя на ПК в домашней сети,
+         при этом клиент обновлений GitHub в коде строго проверяет HTTPS и белый список доменов. -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
