@@ -88,10 +88,11 @@ class CycleAndPartnerWorker(
         } else {
             // Режим партнёра: опрашиваем сервер на ПК на наличие нового статуса и уведомлений
             if (prefs.serverBaseUrl.isNotBlank() && prefs.pairCode.isNotBlank()) {
+                val token = if (prefs.userRole == com.example.domain.model.UserRole.PARTNER) prefs.partnerPairToken else prefs.ownerPairToken
                 val res = container.partnerSyncClient.fetchStatus(
                     prefs.serverBaseUrl,
                     prefs.pairCode,
-                    prefs.pairToken,
+                    token,
                 )
                 if (res is SyncResult.Success) {
                     val payload = res.data

@@ -466,7 +466,8 @@ class LunaViewModel(
                     container.preferencesRepository.updateServerConnection(
                         serverBaseUrl = serverUrl,
                         pairCode = existing.pairCode,
-                        pairToken = existing.pairToken,
+                        ownerPairToken = existing.ownerPairToken,
+                        partnerPairToken = existing.partnerPairToken,
                     )
                     transientState.update {
                         it.copy(
@@ -501,7 +502,8 @@ class LunaViewModel(
                     container.preferencesRepository.updateServerConnection(
                         serverBaseUrl = serverUrl,
                         pairCode = res.data.pairCode,
-                        pairToken = res.data.ownerToken,
+                        ownerPairToken = res.data.ownerToken,
+                        partnerPairToken = container.preferencesRepository.getSnapshot().partnerPairToken,
                     )
                     container.preferencesRepository.updateLastSentPeriodAlertAt(0L)
                     pushOwnerStatusIfConfigured(overridePeriodAlertAtMillis = 0L)
@@ -536,7 +538,8 @@ class LunaViewModel(
                     container.preferencesRepository.updateServerConnection(
                         serverBaseUrl = serverUrl,
                         pairCode = res.data.pairCode,
-                        pairToken = res.data.partnerToken,
+                        ownerPairToken = container.preferencesRepository.getSnapshot().ownerPairToken,
+                        partnerPairToken = res.data.partnerToken,
                     )
                     res.data.status?.let { payload ->
                         saveSyncedPartnerSnapshot(res.data.pairCode, payload, fireAlert = false)
@@ -579,7 +582,8 @@ class LunaViewModel(
             container.preferencesRepository.updateServerConnection(
                 serverBaseUrl = prefs.serverBaseUrl,
                 pairCode = "",
-                pairToken = "",
+                ownerPairToken = "",
+                partnerPairToken = "",
             )
             container.preferencesRepository.updateLastSentPeriodAlertAt(0L)
             container.cycleRepository.clearPartnerSnapshot()
@@ -656,6 +660,17 @@ class LunaViewModel(
             }
             return
         }
+        if (prefs.ownerPairToken.isBlank()) {
+            if (showUiFeedback) {
+                transientState.update {
+                    it.copy(
+                        syncStatusMessage = "????? ????????? ???????. ??????? ???????????, ????? ???????? ????? ??? ????.",
+                        syncStatusIsError = true,
+                    )
+                }
+            }
+            return
+        }
         if (showUiFeedback) {
             transientState.update { it.copy(isSyncingServer = true, syncStatusMessage = "") }
         }
@@ -664,7 +679,7 @@ class LunaViewModel(
         when (val res = container.partnerSyncClient.pushStatus(
             prefs.serverBaseUrl,
             prefs.pairCode,
-            prefs.pairToken,
+            prefs.ownerPairToken,
             payload,
         )) {
             is SyncResult.Success -> {
@@ -709,10 +724,11 @@ class LunaViewModel(
         if (showUiFeedback) {
             transientState.update { it.copy(isSyncingServer = true, syncStatusMessage = "") }
         }
+        val token = if (prefs.userRole == UserRole.PARTNER) prefs.partnerPairToken else prefs.ownerPairToken
         when (val res = container.partnerSyncClient.fetchStatus(
             prefs.serverBaseUrl,
             prefs.pairCode,
-            prefs.pairToken,
+            token,
         )) {
             is SyncResult.Success -> {
                 saveSyncedPartnerSnapshot(prefs.pairCode, res.data, fireAlert = prefs.notifyPartnerAlerts)

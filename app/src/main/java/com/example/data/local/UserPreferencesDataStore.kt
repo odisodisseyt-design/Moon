@@ -39,7 +39,8 @@ data class UserPreferences(
     // Синхронизация с сервером на ПК (по умолчанию — публичный сервер приложения)
     val serverBaseUrl: String = BuildConfig.DEFAULT_SERVER_URL,
     val pairCode: String = "",
-    val pairToken: String = "",
+    val ownerPairToken: String = "",
+    val partnerPairToken: String = "",
     val sharePhaseWithPartner: Boolean = true,
     val shareMoodsWithPartner: Boolean = true,
     val notifyPartnerOnStart: Boolean = true,
@@ -84,7 +85,9 @@ class UserPreferencesRepository(private val context: Context) {
 
         val SERVER_BASE_URL = stringPreferencesKey("server_base_url")
         val PAIR_CODE = stringPreferencesKey("pair_code")
-        val PAIR_TOKEN = stringPreferencesKey("pair_token")
+        val PAIR_TOKEN = stringPreferencesKey("pair_token") // legacy
+        val OWNER_PAIR_TOKEN = stringPreferencesKey("owner_pair_token")
+        val PARTNER_PAIR_TOKEN = stringPreferencesKey("partner_pair_token")
         val SHARE_PHASE = booleanPreferencesKey("share_phase")
         val SHARE_MOODS = booleanPreferencesKey("share_moods")
         val NOTIFY_PARTNER_ON_START = booleanPreferencesKey("notify_partner_on_start")
@@ -136,7 +139,16 @@ class UserPreferencesRepository(private val context: Context) {
                 if (stored.isBlank() || legacy) BuildConfig.DEFAULT_SERVER_URL else stored
             },
             pairCode = prefs[Keys.PAIR_CODE] ?: "",
-            pairToken = prefs[Keys.PAIR_TOKEN] ?: "",
+            ownerPairToken = (prefs[Keys.OWNER_PAIR_TOKEN] ?: "").ifBlank {
+                val legacy = prefs[Keys.PAIR_TOKEN] ?: ""
+                val roleName = prefs[Keys.USER_ROLE]
+                if (roleName == UserRole.OWNER.name) legacy else ""
+            },
+            partnerPairToken = (prefs[Keys.PARTNER_PAIR_TOKEN] ?: "").ifBlank {
+                val legacy = prefs[Keys.PAIR_TOKEN] ?: ""
+                val roleName = prefs[Keys.USER_ROLE]
+                if (roleName == UserRole.PARTNER.name) legacy else ""
+            },
             sharePhaseWithPartner = prefs[Keys.SHARE_PHASE] ?: true,
             shareMoodsWithPartner = prefs[Keys.SHARE_MOODS] ?: true,
             notifyPartnerOnStart = prefs[Keys.NOTIFY_PARTNER_ON_START] ?: true,
@@ -229,11 +241,30 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun updateServerConnection(serverBaseUrl: String, pairCode: String, pairToken: String) {
+    suspend fun updateServerConnection(serverBaseUrl: String, pairCode: String, ownerPairToken: String, partnerPairToken: String) {
         context.lunaDataStore.edit { prefs ->
             prefs[Keys.SERVER_BASE_URL] = serverBaseUrl.trim().trimEnd('/')
             prefs[Keys.PAIR_CODE] = pairCode.trim().uppercase()
-            prefs[Keys.PAIR_TOKEN] = pairToken.trim()
+            prefs[Keys.OWNER_PAIR_TOKEN] = ownerPairToken.trim()
+            prefs[Keys.PARTNER_PAIR_TOKEN] = partnerPairToken.trim()
+            val legacy = ownerPairToken.trim().ifBlank { partnerPairToken.trim() }
+            if (legacy.isBlank()) prefs.remove(Keys.PAIR_TOKEN) else prefs[Keys.PAIR_TOKEN] = legacy
+        }
+    }
+
+    suspend fun updateOwnerPairToken(pairCode: String, token: String) {
+        context.lunaDataStore.edit { prefs ->
+            prefs[Keys.PAIR_CODE] = pairCode.trim().uppercase()
+            prefs[Keys.OWNER_PAIR_TOKEN] = token.trim()
+            if (token.isNotBlank()) prefs[Keys.PAIR_TOKEN] = token.trim()
+        }
+    }
+
+    suspend fun updatePartnerPairToken(pairCode: String, token: String) {
+        context.lunaDataStore.edit { prefs ->
+            prefs[Keys.PAIR_CODE] = pairCode.trim().uppercase()
+            prefs[Keys.PARTNER_PAIR_TOKEN] = token.trim()
+            if (token.isNotBlank()) prefs[Keys.PAIR_TOKEN] = token.trim()
         }
     }
 

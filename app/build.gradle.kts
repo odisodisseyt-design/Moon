@@ -15,8 +15,8 @@ android {
     applicationId = "com.aistudio.lunacycle.argoqr"
     minSdk = 24
     targetSdk = 37
-    versionCode = 2
-    versionName = "1.0.1"
+    versionCode = 3
+    versionName = "1.0.2"
 
     buildConfigField("String", "GITHUB_UPDATE_REPO", "\"odisodisseyt-design/Moon\"")
     buildConfigField("String", "GITHUB_CONTENT_BRANCH", "\"main\"")
