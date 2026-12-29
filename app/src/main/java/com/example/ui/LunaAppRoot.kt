@@ -281,6 +281,7 @@ fun LunaAppRoot(
                             onSetSilentUpdates = viewModel::setSilentUpdatesEnabled,
                             onCheckUpdates = viewModel::checkUpdatesManually,
                             onDismissUpdate = viewModel::dismissAvailableUpdate,
+                            onDownloadUpdate = viewModel::downloadAndInstallUpdate,
                         )
                     }
                     composable(LunaRoutes.NOTIFICATIONS) {

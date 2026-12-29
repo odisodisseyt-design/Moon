@@ -2,6 +2,8 @@ package com.example.ui
 
 import android.content.Context
 import android.os.SystemClock
+import android.content.Intent
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -52,6 +54,8 @@ data class TransientUiState(
     val syncStatusIsError: Boolean = false,
     val isCheckingUpdates: Boolean = false,
     val updateStatusMessage: String = "",
+    val isDownloadingUpdate: Boolean = false,
+    val updateDownloadProgress: Int = 0,
 )
 
 data class LunaUiState(
@@ -900,6 +904,95 @@ class LunaViewModel(
                     }
                 }
             }
+        }
+    }
+
+    fun downloadAndInstallUpdate() {
+        val prefs = uiState.value.preferences
+        val assetUrl = prefs.availableAssetUrl
+        val versionTag = prefs.availableVersionTag.ifBlank { "update" }
+        if (assetUrl.isBlank() || !com.example.data.remote.GitHubDomainPolicy.isAllowedHttpsUrl(assetUrl)) {
+            transientState.update { it.copy(updateStatusMessage = "??? ?????? ?? APK ??? ??????????.") }
+            return
+        }
+        if (transientState.value.isDownloadingUpdate) return
+        viewModelScope.launch {
+            transientState.update { it.copy(isDownloadingUpdate = true, updateDownloadProgress = 0, updateStatusMessage = "?????????? ??????????...") }
+            val updatesDir = File(appContext.cacheDir, "updates")
+            val safeName = "luna-${versionTag.replace(Regex("[^A-Za-z0-9._-]"), "_")}.apk"
+            val target = File(updatesDir, safeName)
+            try {
+                if (!updatesDir.exists()) updatesDir.mkdirs()
+                // remove old apks
+                updatesDir.listFiles()?.forEach { if (it.isFile && it.name.endsWith(".apk") && it.name != safeName) it.delete() }
+                val ok = ApkCacheManager.writeValidatedTempAndRename(updatesDir, safeName, prefs.availableAssetSize) { tmp ->
+                    val client = com.example.data.remote.PartnerSyncClient.defaultHttpClient()
+                    val req = okhttp3.Request.Builder()
+                        .url(assetUrl)
+                        .header("Accept", "application/octet-stream")
+                        .header("User-Agent", "LunaCycleApp/${BuildConfig.VERSION_NAME}")
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) throw java.io.IOException("HTTP ${resp.code}")
+                        val body = resp.body ?: throw java.io.IOException("empty body")
+                        val total = body.contentLength()
+                        tmp.outputStream().use { out ->
+                            val buf = ByteArray(8 * 1024)
+                            var readTotal = 0L
+                            var n: Int
+                            val src = body.byteStream()
+                            while (src.read(buf).also { n = it } != -1) {
+                                out.write(buf, 0, n)
+                                readTotal += n
+                                if (total > 0L) {
+                                    val pct = ((readTotal * 100) / total).toInt().coerceIn(0, 100)
+                                    transientState.update { it.copy(updateDownloadProgress = pct) }
+                                }
+                            }
+                            out.flush()
+                        }
+                    }
+                }
+                if (!ok || !target.exists()) {
+                    transientState.update { it.copy(isDownloadingUpdate = false, updateStatusMessage = "?? ??????? ??????? APK. ?????????? ??? ???.") }
+                    return@launch
+                }
+                transientState.update { it.copy(isDownloadingUpdate = false, updateDownloadProgress = 100, updateStatusMessage = "APK ??????, ???????? ?????????...") }
+                launchInstall(target)
+            } catch (e: Exception) {
+                transientState.update { it.copy(isDownloadingUpdate = false, updateStatusMessage = "?????? ??????????: ${e.message ?: "??????????"}") }
+            }
+        }
+    }
+
+    private fun launchInstall(apkFile: File) {
+        try {
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                appContext,
+                "${appContext.packageName}.fileprovider",
+                apkFile,
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            // On Android O+ ensure unknown sources allowed for this app
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                val canInstall = appContext.packageManager.canRequestPackageInstalls()
+                if (!canInstall) {
+                    val settingsIntent = Intent(
+                        android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:${appContext.packageName}")
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    appContext.startActivity(settingsIntent)
+                    transientState.update { it.copy(updateStatusMessage = "????????? ????????? ?? ????? ?????????, ????? ??????? ???????????? ??? ???.") }
+                    return
+                }
+            }
+            appContext.startActivity(intent)
+        } catch (e: Exception) {
+            transientState.update { it.copy(updateStatusMessage = "?? ??????? ??????? ??????????: ${e.message ?: "??????"}") }
         }
     }
 

@@ -36,6 +36,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -83,6 +84,7 @@ fun SettingsScreen(
     onSetSilentUpdates: (Boolean) -> Unit,
     onCheckUpdates: () -> Unit,
     onDismissUpdate: () -> Unit,
+    onDownloadUpdate: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onBack)
@@ -330,28 +332,32 @@ fun SettingsScreen(
                                         style = MaterialTheme.typography.bodyMedium,
                                     )
                                 }
+                                if (uiState.transient.isDownloadingUpdate) {
+                                    LinearProgressIndicator(
+                                        progress = { (uiState.transient.updateDownloadProgress / 100f).coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    Text(
+                                        text = "??????????: ${uiState.transient.updateDownloadProgress}%",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(
-                                        onClick = {
-                                            val url = prefs.availableReleaseUrl
-                                            if (GitHubDomainPolicy.isAllowedHttpsUrl(url)) {
-                                                try {
-                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                                } catch (_: ActivityNotFoundException) {
-                                                    // На устройстве нет браузера для открытия ссылки
-                                                }
-                                            }
-                                        },
+                                        onClick = onDownloadUpdate,
+                                        enabled = !uiState.transient.isDownloadingUpdate,
                                         colors = ButtonDefaults.buttonColors(containerColor = lunaColors.brightPeriodPink),
-                                        modifier = Modifier.testTag("settings_open_release_button"),
+                                        modifier = Modifier.testTag("settings_download_update_button"),
                                     ) {
-                                        Text("Открыть релиз")
+                                        Text(if (uiState.transient.isDownloadingUpdate) "??????????..." else "??????? ? ??????????")
                                     }
                                     TextButton(
                                         onClick = onDismissUpdate,
+                                        enabled = !uiState.transient.isDownloadingUpdate,
                                         modifier = Modifier.testTag("settings_dismiss_update_button"),
                                     ) {
-                                        Text("Скрыть")
+                                        Text("?????")
                                     }
                                 }
                             }
