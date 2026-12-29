@@ -1,4 +1,4 @@
-package com.example.data.local
+﻿package com.example.data.local
 
 import android.content.Context
 import androidx.datastore.core.DataStore
@@ -130,7 +130,11 @@ class UserPreferencesRepository(private val context: Context) {
             notificationHour = (prefs[Keys.NOTIFICATION_HOUR] ?: 9).coerceIn(0, 23),
             notificationMinute = (prefs[Keys.NOTIFICATION_MINUTE] ?: 0).coerceIn(0, 59),
             lastCycleNotificationKey = prefs[Keys.LAST_CYCLE_NOTIFICATION_KEY] ?: "",
-            serverBaseUrl = (prefs[Keys.SERVER_BASE_URL] ?: "").ifBlank { BuildConfig.DEFAULT_SERVER_URL },
+            serverBaseUrl = run {
+                val stored = (prefs[Keys.SERVER_BASE_URL] ?: "").trim().trimEnd('/')
+                val legacy = stored.contains("tail7674fb.ts.net") || stored.contains(".lhr.life") || stored.contains("trycloudflare.com")
+                if (stored.isBlank() || legacy) BuildConfig.DEFAULT_SERVER_URL else stored
+            },
             pairCode = prefs[Keys.PAIR_CODE] ?: "",
             pairToken = prefs[Keys.PAIR_TOKEN] ?: "",
             sharePhaseWithPartner = prefs[Keys.SHARE_PHASE] ?: true,

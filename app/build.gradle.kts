@@ -1,4 +1,4 @@
-plugins {
+﻿plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
@@ -15,13 +15,13 @@ android {
     applicationId = "com.aistudio.lunacycle.argoqr"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0.0"
+    versionCode = 2
+    versionName = "1.0.1"
 
     buildConfigField("String", "GITHUB_UPDATE_REPO", "\"odisodisseyt-design/Moon\"")
     buildConfigField("String", "GITHUB_CONTENT_BRANCH", "\"main\"")
     // Публичный сервер «Луны» (Tailscale Funnel на ПК автора). Пользователю не нужно вводить адрес.
-    buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://argo.tail7674fb.ts.net\"")
+    buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://jolly-mole-6573.a.tuna.free\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
