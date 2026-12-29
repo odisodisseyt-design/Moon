@@ -18,8 +18,10 @@ android {
     versionCode = 1
     versionName = "1.0.0"
 
-    buildConfigField("String", "GITHUB_UPDATE_REPO", "\"argo-apps/luna-cycle\"")
+    buildConfigField("String", "GITHUB_UPDATE_REPO", "\"odisodisseyt-design/Moon\"")
     buildConfigField("String", "GITHUB_CONTENT_BRANCH", "\"main\"")
+    // Публичный сервер «Луны» (Tailscale Funnel на ПК автора). Пользователю не нужно вводить адрес.
+    buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://argo.tail7674fb.ts.net\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.BuildConfig
 import com.example.domain.calculator.CycleCalculator
 import com.example.domain.model.AppThemeMode
 import com.example.domain.model.CycleDate
@@ -35,8 +36,8 @@ data class UserPreferences(
     val notificationHour: Int = 9,
     val notificationMinute: Int = 0,
     val lastCycleNotificationKey: String = "",
-    // Синхронизация с сервером на ПК
-    val serverBaseUrl: String = "",
+    // Синхронизация с сервером на ПК (по умолчанию — публичный сервер приложения)
+    val serverBaseUrl: String = BuildConfig.DEFAULT_SERVER_URL,
     val pairCode: String = "",
     val pairToken: String = "",
     val sharePhaseWithPartner: Boolean = true,
@@ -129,7 +130,7 @@ class UserPreferencesRepository(private val context: Context) {
             notificationHour = (prefs[Keys.NOTIFICATION_HOUR] ?: 9).coerceIn(0, 23),
             notificationMinute = (prefs[Keys.NOTIFICATION_MINUTE] ?: 0).coerceIn(0, 59),
             lastCycleNotificationKey = prefs[Keys.LAST_CYCLE_NOTIFICATION_KEY] ?: "",
-            serverBaseUrl = prefs[Keys.SERVER_BASE_URL] ?: "",
+            serverBaseUrl = (prefs[Keys.SERVER_BASE_URL] ?: "").ifBlank { BuildConfig.DEFAULT_SERVER_URL },
             pairCode = prefs[Keys.PAIR_CODE] ?: "",
             pairToken = prefs[Keys.PAIR_TOKEN] ?: "",
             sharePhaseWithPartner = prefs[Keys.SHARE_PHASE] ?: true,
