@@ -338,7 +338,7 @@ fun SettingsScreen(
                                         modifier = Modifier.fillMaxWidth(),
                                     )
                                     Text(
-                                        text = "??????????: ${uiState.transient.updateDownloadProgress}%",
+                                        text = "Скачивание: ${uiState.transient.updateDownloadProgress}%",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -350,14 +350,14 @@ fun SettingsScreen(
                                         colors = ButtonDefaults.buttonColors(containerColor = lunaColors.brightPeriodPink),
                                         modifier = Modifier.testTag("settings_download_update_button"),
                                     ) {
-                                        Text(if (uiState.transient.isDownloadingUpdate) "??????????..." else "??????? ? ??????????")
+                                        Text(if (uiState.transient.isDownloadingUpdate) "Скачивание..." else "Скачать и установить")
                                     }
                                     TextButton(
                                         onClick = onDismissUpdate,
                                         enabled = !uiState.transient.isDownloadingUpdate,
                                         modifier = Modifier.testTag("settings_dismiss_update_button"),
                                     ) {
-                                        Text("?????")
+                                        Text("Позже")
                                     }
                                 }
                             }

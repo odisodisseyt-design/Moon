@@ -684,7 +684,7 @@ class LunaViewModel(
             if (showUiFeedback) {
                 transientState.update {
                     it.copy(
-                        syncStatusMessage = "????? ????????? ???????. ??????? ???????????, ????? ???????? ????? ??? ????.",
+                        syncStatusMessage = "Токен владельца потерян. Нажмите «Отключить», затем создайте новый код пары.",
                         syncStatusIsError = true,
                     )
                 }
@@ -928,12 +928,12 @@ class LunaViewModel(
         val assetUrl = prefs.availableAssetUrl
         val versionTag = prefs.availableVersionTag.ifBlank { "update" }
         if (assetUrl.isBlank() || !com.example.data.remote.GitHubDomainPolicy.isAllowedHttpsUrl(assetUrl)) {
-            transientState.update { it.copy(updateStatusMessage = "??? ?????? ?? APK ??? ??????????.") }
+            transientState.update { it.copy(updateStatusMessage = "Нет ссылки на APK для скачивания.") }
             return
         }
         if (transientState.value.isDownloadingUpdate) return
         viewModelScope.launch {
-            transientState.update { it.copy(isDownloadingUpdate = true, updateDownloadProgress = 0, updateStatusMessage = "?????????? ??????????...") }
+            transientState.update { it.copy(isDownloadingUpdate = true, updateDownloadProgress = 0, updateStatusMessage = "Скачивание обновления...") }
             val updatesDir = File(appContext.cacheDir, "updates")
             val safeName = "luna-${versionTag.replace(Regex("[^A-Za-z0-9._-]"), "_")}.apk"
             val target = File(updatesDir, safeName)
@@ -970,13 +970,13 @@ class LunaViewModel(
                     }
                 }
                 if (!ok || !target.exists()) {
-                    transientState.update { it.copy(isDownloadingUpdate = false, updateStatusMessage = "?? ??????? ??????? APK. ?????????? ??? ???.") }
+                    transientState.update { it.copy(isDownloadingUpdate = false, updateStatusMessage = "Не удалось скачать APK. Попробуйте ещё раз.") }
                     return@launch
                 }
-                transientState.update { it.copy(isDownloadingUpdate = false, updateDownloadProgress = 100, updateStatusMessage = "APK ??????, ???????? ?????????...") }
+                transientState.update { it.copy(isDownloadingUpdate = false, updateDownloadProgress = 100, updateStatusMessage = "APK скачан, открываю установку...") }
                 launchInstall(target)
             } catch (e: Exception) {
-                transientState.update { it.copy(isDownloadingUpdate = false, updateStatusMessage = "?????? ??????????: ${e.message ?: "??????????"}") }
+                transientState.update { it.copy(isDownloadingUpdate = false, updateStatusMessage = "Ошибка скачивания: ${e.message ?: \"неизвестно\"}") }
             }
         }
     }
@@ -1002,13 +1002,13 @@ class LunaViewModel(
                         Uri.parse("package:${appContext.packageName}")
                     ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     appContext.startActivity(settingsIntent)
-                    transientState.update { it.copy(updateStatusMessage = "????????? ????????? ?? ????? ?????????, ????? ??????? ???????????? ??? ???.") }
+                    transientState.update { it.copy(updateStatusMessage = "Разрешите установку из этого источника, затем нажмите «Установить» ещё раз.") }
                     return
                 }
             }
             appContext.startActivity(intent)
         } catch (e: Exception) {
-            transientState.update { it.copy(updateStatusMessage = "?? ??????? ??????? ??????????: ${e.message ?: "??????"}") }
+            transientState.update { it.copy(updateStatusMessage = "Не удалось открыть установщик: ${e.message ?: \"ошибка\"}") }
         }
     }
 
