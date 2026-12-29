@@ -130,6 +130,22 @@ class LunaViewModel(
 
     init {
         runStartupBackgroundChecks()
+        startAutoSyncLoop()
+    }
+
+    private fun startAutoSyncLoop() {
+        viewModelScope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(20_000L)
+                val prefs = container.preferencesRepository.getSnapshot()
+                if (prefs.serverBaseUrl.isBlank() || prefs.pairCode.isBlank()) continue
+                if (transientState.value.isSyncingServer) continue
+                when (prefs.userRole) {
+                    UserRole.PARTNER -> fetchPartnerStatusFromServer(showUiFeedback = false)
+                    UserRole.OWNER -> pushOwnerStatusIfConfigured(showUiFeedback = false)
+                }
+            }
+        }
     }
 
     private fun runStartupBackgroundChecks() {
