@@ -71,7 +71,7 @@ class CycleRepository(
                 moodCodesCsv = existingLog?.moodCodesCsv ?: "",
                 symptomCodesCsv = existingLog?.symptomCodesCsv ?: "",
                 note = existingLog?.note ?: "",
-                flowCode = existingLog?.flowCode ?: FlowIntensity.MEDIUM.code,
+                flowCode = existingLog?.flowCode?.takeIf { it != FlowIntensity.NONE.code } ?: FlowIntensity.MEDIUM.code,
                 waterGlasses = existingLog?.waterGlasses ?: 0,
                 sleepHours = existingLog?.sleepHours ?: 0,
                 basalTempCelsius = existingLog?.basalTempCelsius,

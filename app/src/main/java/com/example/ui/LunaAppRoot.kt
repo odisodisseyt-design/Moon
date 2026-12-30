@@ -40,6 +40,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,11 +53,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.domain.model.UserRole
 import com.example.R
 import com.example.ui.components.PetAccessory
 import com.example.ui.components.PetCareBottomSheet
@@ -64,6 +70,7 @@ import com.example.ui.screens.CalendarScreen
 import com.example.ui.screens.DayLogBottomSheet
 import com.example.ui.screens.NotificationsScreen
 import com.example.ui.screens.OnboardingScreen
+import com.example.ui.screens.PartnerHomeScreen
 import com.example.ui.screens.PartnerScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TodayScreen
@@ -76,6 +83,11 @@ object LunaRoutes {
     const val ANALYSIS = "analysis"
     const val SETTINGS = "settings"
     const val NOTIFICATIONS = "notifications"
+}
+
+object PartnerRoutes {
+    const val HOME = "partner_home"
+    const val SETTINGS = "partner_settings"
 }
 
 private data class NavTabItem(
@@ -122,6 +134,22 @@ fun LunaAppRoot(
     uiState: LunaUiState,
     viewModel: LunaViewModel,
 ) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> viewModel.setAppInForeground(true)
+                Lifecycle.Event.ON_RESUME -> viewModel.setAppInForeground(true)
+                Lifecycle.Event.ON_STOP -> viewModel.setAppInForeground(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     if (!uiState.isLoaded) {
         Box(
             modifier = Modifier
@@ -140,6 +168,14 @@ fun LunaAppRoot(
                 modifier = Modifier.padding(innerPadding),
             )
         }
+        return
+    }
+
+    if (uiState.preferences.userRole == UserRole.PARTNER) {
+        PartnerAppShell(
+            uiState = uiState,
+            viewModel = viewModel,
+        )
         return
     }
 
@@ -253,9 +289,11 @@ fun LunaAppRoot(
                         )
                     }
                     composable(LunaRoutes.PARTNER) {
+                        LaunchedEffect(Unit) {
+                            viewModel.onPartnerScreenVisible()
+                        }
                         PartnerScreen(
                             uiState = uiState,
-                            onCheckServer = viewModel::checkServerHealth,
                             onCreatePair = viewModel::createPairOnServer,
                             onJoinPair = viewModel::joinPairOnServer,
                             onSyncNow = viewModel::syncPartnerManually,
@@ -275,24 +313,94 @@ fun LunaAppRoot(
                     composable(LunaRoutes.SETTINGS) {
                         SettingsScreen(
                             uiState = uiState,
-                            onBack = { navController.popBackStack() },
+                            onBack = {
+                                if (navController.previousBackStackEntry != null) {
+                                    navController.popBackStack()
+                                }
+                            },
                             onUpdateCycleSettings = viewModel::updateCycleSettings,
                             onUpdateThemeMode = viewModel::updateThemeMode,
                             onSetSilentUpdates = viewModel::setSilentUpdatesEnabled,
                             onCheckUpdates = viewModel::checkUpdatesManually,
                             onDismissUpdate = viewModel::dismissAvailableUpdate,
                             onDownloadUpdate = viewModel::downloadAndInstallUpdate,
+                            isPartnerMode = false,
+                            onSwitchRole = viewModel::updateUserRole,
                         )
                     }
                     composable(LunaRoutes.NOTIFICATIONS) {
                         NotificationsScreen(
                             uiState = uiState,
-                            onBack = { navController.popBackStack() },
+                            onBack = {
+                                if (navController.previousBackStackEntry != null) {
+                                    navController.popBackStack()
+                                }
+                            },
                             onUpdateNotifications = viewModel::updateNotificationSettings,
                             onSendTestNotification = viewModel::sendTestNotification,
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PartnerAppShell(
+    uiState: LunaUiState,
+    viewModel: LunaViewModel,
+) {
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route ?: PartnerRoutes.HOME
+    val lunaColors = LocalLunaColors.current
+
+    Scaffold(
+        containerColor = if (currentRoute == PartnerRoutes.HOME) {
+            lunaColors.topGradientStart
+        } else {
+            MaterialTheme.colorScheme.background
+        },
+        contentWindowInsets = WindowInsets.safeDrawing,
+    ) { innerPadding ->
+        NavHost(
+            navController = navController,
+            startDestination = PartnerRoutes.HOME,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            composable(PartnerRoutes.HOME) {
+                LaunchedEffect(Unit) {
+                    viewModel.onPartnerScreenVisible()
+                }
+                PartnerHomeScreen(
+                    uiState = uiState,
+                    onJoinPair = viewModel::joinPairOnServer,
+                    onSyncNow = viewModel::syncPartnerManually,
+                    onOpenSettings = { navController.navigate(PartnerRoutes.SETTINGS) },
+                )
+            }
+            composable(PartnerRoutes.SETTINGS) {
+                SettingsScreen(
+                    uiState = uiState,
+                    onBack = {
+                        if (navController.previousBackStackEntry != null) {
+                            navController.popBackStack()
+                        }
+                    },
+                    onUpdateCycleSettings = viewModel::updateCycleSettings,
+                    onUpdateThemeMode = viewModel::updateThemeMode,
+                    onSetSilentUpdates = viewModel::setSilentUpdatesEnabled,
+                    onCheckUpdates = viewModel::checkUpdatesManually,
+                    onDismissUpdate = viewModel::dismissAvailableUpdate,
+                    onDownloadUpdate = viewModel::downloadAndInstallUpdate,
+                    isPartnerMode = true,
+                    onDisconnectPair = viewModel::disconnectPair,
+                    onSwitchRole = viewModel::updateUserRole,
+                    onTogglePartnerAlerts = viewModel::updatePartnerAlertsEnabled,
+                )
             }
         }
     }

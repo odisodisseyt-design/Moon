@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.domain.model.formatDaysCountRu
 import com.example.ui.LunaUiState
+import com.example.ui.ServerConnectionStatus
 import com.example.ui.components.PetAccessory
 import com.example.ui.components.TodayPetCompanionWidget
 import com.example.ui.theme.LocalLunaColors
@@ -102,7 +103,7 @@ fun TodayScreen(
             title = { Text("Начало менструации") },
             text = {
                 Text(
-                    "Отметить сегодняшнее начало цикла и отправить партнёру уведомление через ваш сервер на ПК?"
+                    "Отметить сегодняшнее начало цикла и отправить партнёру уведомление?"
                 )
             },
             confirmButton = {
@@ -723,20 +724,46 @@ fun TodayScreen(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         val isPaired = uiState.preferences.pairCode.isNotBlank()
+                        val serverStatus = uiState.transient.serverStatus
+                        val dotColor = when (serverStatus) {
+                            ServerConnectionStatus.ONLINE -> lunaColors.ovulationAccent
+                            ServerConnectionStatus.OFFLINE -> MaterialTheme.colorScheme.error
+                            ServerConnectionStatus.CHECKING -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        val statusText = when (serverStatus) {
+                            ServerConnectionStatus.ONLINE -> stringResource(R.string.status_online)
+                            ServerConnectionStatus.OFFLINE -> stringResource(R.string.status_offline)
+                            ServerConnectionStatus.CHECKING -> stringResource(R.string.status_checking)
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = if (isPaired) {
+                                    "Пара · ${uiState.preferences.pairCode}"
+                                } else {
+                                    "Пригласить партнёра"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .background(dotColor, CircleShape),
+                            )
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = dotColor,
+                            )
+                        }
                         Text(
                             text = if (isPaired) {
-                                "Пара подключена · код ${uiState.preferences.pairCode}"
+                                "Фаза «${summary.currentPhase.titleRu}»"
                             } else {
-                                "Пригласить партнёра"
-                            },
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = if (isPaired) {
-                                "Фаза «${summary.currentPhase.titleRu}» синхронизируется с сервером на ПК"
-                            } else {
-                                "Подключите ваш сервер на ПК, чтобы делиться настроением"
+                                "Поделитесь фазой цикла и настроением по коду пары"
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

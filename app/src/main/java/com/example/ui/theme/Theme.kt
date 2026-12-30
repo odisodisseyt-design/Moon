@@ -123,7 +123,7 @@ private val LunaShapes = Shapes(
 
 @Composable
 fun LunaTheme(
-    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    themeMode: AppThemeMode = AppThemeMode.LIGHT,
     content: @Composable () -> Unit,
 ) {
     val useDark = when (themeMode) {

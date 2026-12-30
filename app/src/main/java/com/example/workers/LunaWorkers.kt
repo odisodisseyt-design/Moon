@@ -5,13 +5,16 @@ import android.os.SystemClock
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.BuildConfig
 import com.example.LunaApplication
 import com.example.data.local.PartnerSnapshotEntity
+import com.example.data.remote.PartnerStatusPayload
 import com.example.data.remote.ReleaseCheckOutcome
 import com.example.data.remote.SyncResult
 import com.example.data.remote.UpdateIntervalGuard
@@ -86,9 +89,9 @@ class CycleAndPartnerWorker(
                 }
             }
         } else {
-            // Режим партнёра: опрашиваем сервер на ПК на наличие нового статуса и уведомлений
-            if (prefs.serverBaseUrl.isNotBlank() && prefs.pairCode.isNotBlank()) {
-                val token = if (prefs.userRole == com.example.domain.model.UserRole.PARTNER) prefs.partnerPairToken else prefs.ownerPairToken
+            // Режим партнёра: опрашиваем сервис на наличие нового статуса и уведомлений
+            val token = prefs.partnerPairToken
+            if (prefs.serverBaseUrl.isNotBlank() && prefs.pairCode.isNotBlank() && token.isNotBlank()) {
                 val res = container.partnerSyncClient.fetchStatus(
                     prefs.serverBaseUrl,
                     prefs.pairCode,
@@ -199,9 +202,59 @@ class GitHubUpdateWorker(
     }
 }
 
+class PushOwnerStatusWorker(
+    appContext: Context,
+    params: WorkerParameters,
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result {
+        val app = applicationContext as? LunaApplication ?: return Result.success()
+        val container = app.container
+        val prefs = container.preferencesRepository.getSnapshot()
+        if (prefs.userRole != UserRole.OWNER ||
+            prefs.pairCode.isBlank() ||
+            prefs.ownerPairToken.isBlank()
+        ) {
+            return Result.success()
+        }
+
+        val today = CycleDate.today()
+        val periods = container.cycleRepository.periodsFlow.first()
+        val logs = container.cycleRepository.logsFlow.first()
+        val summary = CycleCalculator.calculateSummary(prefs.cycleSettings, periods, today)
+        val todayLog = logs[today.toEpochDay()]
+        val payload = PartnerStatusPayload(
+            ownerName = prefs.ownerName.ifBlank { "Любимая" },
+            cycleDay = if (prefs.sharePhaseWithPartner) summary.cycleDay else 0,
+            cycleLength = summary.cycleLength,
+            periodLength = summary.periodLength,
+            phaseName = if (prefs.sharePhaseWithPartner) summary.currentPhase.titleRu else "Личный статус",
+            daysUntilNextPeriod = if (prefs.sharePhaseWithPartner) summary.daysUntilNextPeriod else -1,
+            daysUntilOvulation = if (prefs.sharePhaseWithPartner) summary.daysUntilOvulation else -1,
+            nextPeriodDateLabel = if (prefs.sharePhaseWithPartner) summary.nextPeriodDate.formatShortRu() else "",
+            moods = if (prefs.shareMoodsWithPartner) todayLog?.moods?.map { it.code }.orEmpty() else emptyList(),
+            symptoms = if (prefs.shareMoodsWithPartner) todayLog?.symptoms?.map { it.code }.orEmpty() else emptyList(),
+            note = if (prefs.shareMoodsWithPartner) todayLog?.note.orEmpty() else "",
+            lastPeriodAlertAtMillis = prefs.lastSentPeriodAlertAtMillis,
+            updatedAtMillis = System.currentTimeMillis(),
+        )
+        val url = prefs.serverBaseUrl.ifBlank { BuildConfig.DEFAULT_SERVER_URL }
+        return when (val res = container.partnerSyncClient.pushStatus(url, prefs.pairCode, prefs.ownerPairToken, payload)) {
+            is SyncResult.Success -> {
+                container.preferencesRepository.markPartnerAlertHandled(0L, System.currentTimeMillis())
+                Result.success()
+            }
+            is SyncResult.Error -> {
+                if (res.isServerOffline && runAttemptCount < 5) Result.retry() else Result.success()
+            }
+        }
+    }
+}
+
 object WorkScheduler {
     private const val WORK_CYCLE_REMINDERS = "luna_cycle_and_partner_periodic"
     private const val WORK_GITHUB_UPDATES = "luna_github_updates_periodic"
+    private const val WORK_OWNER_STATUS_PUSH = "luna_owner_status_push_once"
 
     fun scheduleAll(context: Context) {
         val manager = WorkManager.getInstance(context)
@@ -227,6 +280,20 @@ object WorkScheduler {
             WORK_GITHUB_UPDATES,
             ExistingPeriodicWorkPolicy.KEEP,
             updateRequest,
+        )
+    }
+
+    fun enqueueOwnerStatusPush(context: Context) {
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+        val request = OneTimeWorkRequestBuilder<PushOwnerStatusWorker>()
+            .setConstraints(constraints)
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            WORK_OWNER_STATUS_PUSH,
+            ExistingWorkPolicy.REPLACE,
+            request,
         )
     }
 }

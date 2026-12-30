@@ -20,16 +20,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
@@ -67,6 +66,7 @@ import com.example.domain.model.SymptomOption
 import com.example.domain.model.UserRole
 import com.example.domain.model.formatDaysCountRu
 import com.example.ui.LunaUiState
+import com.example.ui.ServerConnectionStatus
 import com.example.ui.theme.LocalLunaColors
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -76,9 +76,8 @@ import java.util.Locale
 @Composable
 fun PartnerScreen(
     uiState: LunaUiState,
-    onCheckServer: (String) -> Unit,
-    onCreatePair: (serverUrl: String, ownerName: String) -> Unit,
-    onJoinPair: (serverUrl: String, pairCode: String) -> Unit,
+    onCreatePair: (ownerName: String) -> Unit,
+    onJoinPair: (pairCode: String) -> Unit,
     onSyncNow: () -> Unit,
     onDisconnectPair: () -> Unit,
     onSaveOwnerName: (String) -> Unit = {},
@@ -90,33 +89,26 @@ fun PartnerScreen(
     val context = LocalContext.current
     val lunaColors = LocalLunaColors.current
     val prefs = uiState.preferences
+    val dateFormatter = remember { SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale("ru")) }
 
-    var serverUrlDraft by remember(prefs.serverBaseUrl) { mutableStateOf(prefs.serverBaseUrl) }
     var ownerNameDraft by remember(prefs.ownerName) { mutableStateOf(prefs.ownerName) }
     var joinCodeDraft by remember(prefs.pairCode) { mutableStateOf(prefs.pairCode) }
-    var showApiSpecDialog by remember { mutableStateOf(false) }
     var localHintMessage by remember { mutableStateOf("") }
 
-    if (showApiSpecDialog) {
-        AlertDialog(
-            onDismissRequest = { showApiSpecDialog = false },
-            title = { Text("API сервера на ПК") },
-            text = {
-                Text(
-                    "Поднимите лёгкий HTTP/HTTPS сервер на вашем ПК (например, на порту 8080) со следующими маршрутами:\n\n" +
-                        "• GET /api/health → {\"status\":\"ok\"}\n" +
-                        "• POST /api/pair/create → {\"pairCode\":\"LUNA42\",\"ownerToken\":\"...\"}\n" +
-                        "• POST /api/pair/join → {\"pairCode\":\"LUNA42\",\"partnerToken\":\"...\",\"status\":{...}}\n" +
-                        "• PUT /api/pair/{code}/status (заголовок X-Pair-Token = ownerToken) → сохраняет статус и возвращает {\"status\":\"ok\"}\n" +
-                        "• GET /api/pair/{code}/status (заголовок X-Pair-Token = ownerToken или partnerToken) → возвращает JSON статуса (ownerName, cycleDay, cycleLength, periodLength, phaseName, daysUntilNextPeriod, daysUntilOvulation, nextPeriodDateLabel, moods, symptoms, note, lastPeriodAlertAtMillis, updatedAtMillis)"
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { showApiSpecDialog = false }) {
-                    Text("Понятно")
-                }
-            },
-        )
+    val statusColor = when (uiState.transient.serverStatus) {
+        ServerConnectionStatus.ONLINE -> lunaColors.ovulationAccent
+        ServerConnectionStatus.OFFLINE -> MaterialTheme.colorScheme.error
+        ServerConnectionStatus.CHECKING -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val statusBg = when (uiState.transient.serverStatus) {
+        ServerConnectionStatus.ONLINE -> lunaColors.ovulationContainer
+        ServerConnectionStatus.OFFLINE -> MaterialTheme.colorScheme.errorContainer
+        ServerConnectionStatus.CHECKING -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val statusLabel = when (uiState.transient.serverStatus) {
+        ServerConnectionStatus.ONLINE -> stringResource(R.string.status_online)
+        ServerConnectionStatus.OFFLINE -> stringResource(R.string.status_offline)
+        ServerConnectionStatus.CHECKING -> stringResource(R.string.status_checking)
     }
 
     Box(
@@ -143,129 +135,112 @@ fun PartnerScreen(
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                 )
-                IconButton(
-                    onClick = { showApiSpecDialog = true },
-                    modifier = Modifier.testTag("partner_api_info_button"),
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = statusBg,
+                    modifier = Modifier.testTag("partner_connection_status_badge"),
                 ) {
-                    Icon(Icons.Rounded.Info, contentDescription = "Формат API для сервера на ПК")
-                }
-            }
-
-            // Переключатель роли устройства
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                UserRole.entries.forEach { role ->
-                    FilterChip(
-                        selected = prefs.userRole == role,
-                        onClick = { onSwitchRole(role) },
-                        label = { Text(role.titleRu) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = lunaColors.activePillBg,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("partner_role_${role.name.lowercase()}"),
-                    )
-                }
-            }
-
-            // Карточка подключения к серверу на ПК
-            Card(
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        text = "Ваш сервер на ПК",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    OutlinedTextField(
-                        value = serverUrlDraft,
-                        onValueChange = { serverUrlDraft = it },
-                        label = { Text("Адрес сервера") },
-                        placeholder = { Text("http://192.168.1.50:8080") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("partner_server_url_input"),
-                    )
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        OutlinedButton(
-                            onClick = { onCheckServer(serverUrlDraft) },
-                            enabled = !uiState.transient.isSyncingServer,
+                        Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("partner_check_server_button"),
-                        ) {
-                            Text("Проверить связь")
-                        }
+                                .size(8.dp)
+                                .background(statusColor, CircleShape),
+                        )
+                        Text(
+                            text = statusLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = statusColor,
+                        )
+                    }
+                }
+            }
+
+            // Компактная строка статуса синхронизации
+            if (prefs.pairCode.isNotBlank() || localHintMessage.isNotBlank() || uiState.transient.syncStatusMessage.isNotBlank()) {
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
                         if (prefs.pairCode.isNotBlank()) {
-                            Button(
-                                onClick = onSyncNow,
-                                enabled = !uiState.transient.isSyncingServer,
-                                colors = ButtonDefaults.buttonColors(containerColor = lunaColors.brightPeriodPink),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("partner_sync_now_button"),
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                if (uiState.transient.isSyncingServer) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                        strokeWidth = 2.dp,
+                                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                    Text(
+                                        text = when {
+                                            uiState.transient.isAutoSyncing -> "Отправка / обновление…"
+                                            uiState.transient.serverStatus == ServerConnectionStatus.ONLINE -> "Синхронизация активна"
+                                            uiState.transient.serverStatus == ServerConnectionStatus.OFFLINE -> "Нет связи, попробуем позже"
+                                            else -> "Проверка связи…"
+                                        },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
                                     )
-                                } else {
-                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.size(6.dp))
-                                    Text("Синхронизировать")
+                                    if (prefs.lastPartnerSyncAt > 0L) {
+                                        Text(
+                                            text = "Обновлено: ${dateFormatter.format(Date(prefs.lastPartnerSyncAt))}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                Button(
+                                    onClick = onSyncNow,
+                                    enabled = !uiState.transient.isSyncingServer,
+                                    colors = ButtonDefaults.buttonColors(containerColor = lunaColors.brightPeriodPink),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("partner_sync_now_button"),
+                                ) {
+                                    if (uiState.transient.isSyncingServer) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            strokeWidth = 2.dp,
+                                        )
+                                    } else {
+                                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.size(6.dp))
+                                        Text("Обновить")
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    if (prefs.lastPartnerSyncAt > 0L) {
-                        val fmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale("ru"))
-                        Text(
-                            text = "Последняя синхронизация: ${fmt.format(Date(prefs.lastPartnerSyncAt))}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-
-                    val displayedMessage = localHintMessage.ifBlank { uiState.transient.syncStatusMessage }
-                    val displayedIsError = localHintMessage.isBlank() && uiState.transient.syncStatusIsError
-                    if (displayedMessage.isNotBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (displayedIsError) {
-                                MaterialTheme.colorScheme.errorContainer
-                            } else {
-                                lunaColors.ovulationContainer
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                text = displayedMessage,
-                                style = MaterialTheme.typography.bodyMedium,
+                        val displayedMessage = localHintMessage.ifBlank { uiState.transient.syncStatusMessage }
+                        val displayedIsError = localHintMessage.isBlank() && uiState.transient.syncStatusIsError
+                        if (displayedMessage.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
                                 color = if (displayedIsError) {
-                                    MaterialTheme.colorScheme.onErrorContainer
+                                    MaterialTheme.colorScheme.errorContainer
                                 } else {
-                                    lunaColors.onOvulationContainer
+                                    lunaColors.ovulationContainer
                                 },
-                                modifier = Modifier.padding(12.dp),
-                            )
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = displayedMessage,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (displayedIsError) {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    } else {
+                                        lunaColors.onOvulationContainer
+                                    },
+                                    modifier = Modifier.padding(12.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -315,7 +290,7 @@ fun PartnerScreen(
 
                         if (prefs.pairCode.isBlank()) {
                             Button(
-                                onClick = { onCreatePair(serverUrlDraft, ownerNameDraft) },
+                                onClick = { onCreatePair(ownerNameDraft) },
                                 enabled = !uiState.transient.isSyncingServer,
                                 colors = ButtonDefaults.buttonColors(containerColor = lunaColors.brightPeriodPink),
                                 shape = RoundedCornerShape(20.dp),
@@ -324,7 +299,7 @@ fun PartnerScreen(
                                     .height(50.dp)
                                     .testTag("partner_create_code_button"),
                             ) {
-                                Text("Создать код пары на сервере")
+                                Text("Создать код пары")
                             }
                         } else {
                             Surface(
@@ -367,7 +342,6 @@ fun PartnerScreen(
                                             onClick = {
                                                 shareInvite(
                                                     context = context,
-                                                    serverUrl = serverUrlDraft,
                                                     pairCode = prefs.pairCode,
                                                     ownerName = ownerNameDraft,
                                                 )
@@ -494,7 +468,11 @@ fun PartnerScreen(
                         )
                         OutlinedTextField(
                             value = joinCodeDraft,
-                            onValueChange = { joinCodeDraft = it.uppercase().take(10) },
+                            onValueChange = { raw ->
+                                joinCodeDraft = raw.uppercase()
+                                    .filter { it.isLetterOrDigit() || it == '_' || it == '-' }
+                                    .take(16)
+                            },
                             label = { Text("Код от партнёрши") },
                             placeholder = { Text("Например: LUNA72") },
                             singleLine = true,
@@ -503,7 +481,7 @@ fun PartnerScreen(
                                 .testTag("partner_join_code_input"),
                         )
                         Button(
-                            onClick = { onJoinPair(serverUrlDraft, joinCodeDraft) },
+                            onClick = { onJoinPair(joinCodeDraft) },
                             enabled = !uiState.transient.isSyncingServer,
                             colors = ButtonDefaults.buttonColors(containerColor = lunaColors.brightPeriodPink),
                             shape = RoundedCornerShape(20.dp),
@@ -524,8 +502,9 @@ fun PartnerScreen(
                     val phaseHint = CyclePhase.entries.firstOrNull { it.titleRu == snap.phaseName }?.partnerHintRu
                         ?: "Будьте рядом и поддерживайте тёплую атмосферу."
                     val sevenDaysMs = 7L * 24L * 60L * 60L * 1000L
+                    val skewToleranceMs = 5L * 60L * 1000L
                     val isRecentAlert = snap.lastPeriodAlertAtMillis > 0L &&
-                        (System.currentTimeMillis() - snap.lastPeriodAlertAtMillis) in 0L..sevenDaysMs
+                        (System.currentTimeMillis() - snap.lastPeriodAlertAtMillis) in (-skewToleranceMs)..sevenDaysMs
                     PartnerDashboardCard(
                         ownerName = snap.ownerName,
                         cycleDay = snap.cycleDay,
@@ -761,20 +740,18 @@ private fun copyText(context: Context, text: String) {
 
 private fun shareInvite(
     context: Context,
-    serverUrl: String,
     pairCode: String,
     ownerName: String,
 ) {
     val text = "Привет! Приглашаю тебя подключиться ко мне в приложении «Луна» ($ownerName).\n" +
-        "Код пары: $pairCode\n" +
-        (if (serverUrl.isNotBlank()) "Адрес сервера: $serverUrl" else "")
+        "Код пары: $pairCode"
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
-        putExtra(Intent.EXTRA_TEXT, text.trim())
+        putExtra(Intent.EXTRA_TEXT, text)
     }
     try {
         context.startActivity(Intent.createChooser(intent, "Пригласить партнёра"))
     } catch (_: ActivityNotFoundException) {
-        copyText(context, text.trim())
+        copyText(context, text)
     }
 }

@@ -21,6 +21,14 @@
     <string name="notification_channel_cycle_desc">Уведомления о скором начале менструации, овуляции и событиях партнёра</string>
     <string name="notification_channel_updates_name">Обновления приложения</string>
     <string name="notification_channel_updates_desc">Сообщения о выходе новых версий приложения на GitHub</string>
-    <string name="error_network_unavailable">Не удалось связаться с сервером на ПК. Проверьте адрес и Wi-Fi.</string>
-    <string name="error_invalid_server_url">Укажите корректный адрес сервера (http:// или https://).</string>
+    <string name="status_online">Онлайн</string>
+    <string name="status_offline">Офлайн</string>
+    <string name="status_checking">Проверка…</string>
+    <string name="error_network_unavailable">Нет связи. Попробуйте позже.</string>
+    <string name="error_invalid_server_url">Сервис временно недоступен.</string>
+    <string name="cd_refresh">Обновить данные</string>
+    <string name="onboarding_who_are_you">Кто вы?</string>
+    <string name="onboarding_who_subtitle">Выберите свою роль — мы настроим удобный интерфейс без лишнего.</string>
+    <string name="role_owner_subtitle">Отмечаю цикл, настроение и делюсь статусом</string>
+    <string name="role_partner_subtitle">Вижу фазу, самочувствие и советы заботы</string>
 </resources>

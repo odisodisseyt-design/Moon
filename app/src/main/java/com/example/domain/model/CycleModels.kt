@@ -57,8 +57,8 @@ enum class AppThemeMode(val titleRu: String) {
 }
 
 enum class UserRole(val titleRu: String) {
-    OWNER("Веду свой цикл"),
-    PARTNER("Режим партнёра"),
+    OWNER("Девушка"),
+    PARTNER("Партнёр"),
 }
 
 enum class MoodOption(val code: String, val titleRu: String) {

@@ -1,4 +1,4 @@
-﻿package com.example.data.local
+package com.example.data.local
 
 import android.content.Context
 import androidx.datastore.core.DataStore
@@ -26,7 +26,7 @@ data class UserPreferences(
     val userRole: UserRole = UserRole.OWNER,
     val ownerName: String = "Любимая",
     val cycleSettings: CycleSettings = CycleSettings(),
-    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val themeMode: AppThemeMode = AppThemeMode.LIGHT,
     // Уведомления
     val notifyBeforePeriod: Boolean = true,
     val notifyBeforeDays: Int = 1,
@@ -124,7 +124,7 @@ class UserPreferencesRepository(private val context: Context) {
             ),
             themeMode = prefs[Keys.THEME_MODE]?.let { raw ->
                 AppThemeMode.entries.firstOrNull { it.name == raw }
-            } ?: AppThemeMode.SYSTEM,
+            } ?: AppThemeMode.LIGHT,
             notifyBeforePeriod = prefs[Keys.NOTIFY_BEFORE_PERIOD] ?: true,
             notifyBeforeDays = (prefs[Keys.NOTIFY_BEFORE_DAYS] ?: 1).coerceIn(1, 5),
             notifyOnPeriodDay = prefs[Keys.NOTIFY_ON_PERIOD_DAY] ?: true,
@@ -249,6 +249,7 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.PARTNER_PAIR_TOKEN] = partnerPairToken.trim()
             val legacy = ownerPairToken.trim().ifBlank { partnerPairToken.trim() }
             if (legacy.isBlank()) prefs.remove(Keys.PAIR_TOKEN) else prefs[Keys.PAIR_TOKEN] = legacy
+            if (pairCode.isBlank()) prefs[Keys.LAST_PARTNER_SYNC_AT] = 0L
         }
     }
 

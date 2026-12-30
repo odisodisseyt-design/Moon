@@ -17,11 +17,19 @@ import com.example.ui.components.PetAccessory
 import com.example.ui.components.PetCareBottomSheet
 import androidx.room.Room
 import com.example.data.local.CyclePeriodEntity
+import com.example.data.local.DailyLogEntity
 import com.example.data.local.LunaDatabase
+import com.example.data.local.PartnerSnapshotEntity
 import com.example.data.local.UserPreferencesRepository
 import com.example.data.repository.CycleRepository
+import com.example.domain.model.FlowIntensity
+import com.example.domain.model.UserRole
 import com.example.ui.LunaUiState
+import com.example.ui.ServerConnectionStatus
+import com.example.ui.TransientUiState
 import com.example.ui.screens.AnalysisScreen
+import com.example.ui.screens.OnboardingScreen
+import com.example.ui.screens.PartnerHomeScreen
 import com.example.ui.screens.PartnerScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TodayScreen
@@ -145,10 +153,15 @@ class LunaRobolectricTest {
     }
 
     @Test
-    fun `settings screen shows updates card and powered by argo footer`() {
+    fun `settings screen shows updates card, dismiss button and powered by argo footer`() {
+        var dismissed = false
         val state = LunaUiState(
             isLoaded = true,
-            preferences = UserPreferences(isOnboarded = true),
+            preferences = UserPreferences(
+                isOnboarded = true,
+                availableVersionTag = "v1.2.0",
+                availableAssetUrl = "https://github.com/odisodisseyt-design/Moon/releases/download/v1.2.0/luna.apk",
+            ),
         )
 
         composeTestRule.setContent {
@@ -160,13 +173,16 @@ class LunaRobolectricTest {
                     onUpdateThemeMode = {},
                     onSetSilentUpdates = {},
                     onCheckUpdates = {},
-                    onDismissUpdate = {},
+                    onDismissUpdate = { dismissed = true },
+                    onDownloadUpdate = {},
                 )
             }
         }
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("settings_updates_card").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_dismiss_update_button").performScrollTo().performClick()
+        assertTrue(dismissed)
         composeTestRule.onNodeWithTag("settings_powered_by_argo").performScrollTo().assertIsDisplayed()
     }
 
@@ -181,8 +197,18 @@ class LunaRobolectricTest {
             val repo = CycleRepository(db.cycleDao(), prefsRepo)
             val today = CycleDate(2026, 12, 29)
 
+            // Если сегодня уже была запись воды/настроения без месячных, старт должен выставить MEDIUM
+            db.cycleDao().upsertDailyLog(
+                DailyLogEntity(
+                    epochDay = today.toEpochDay(),
+                    isPeriodDay = false,
+                    flowCode = FlowIntensity.NONE.code,
+                    waterGlasses = 3,
+                )
+            )
             repo.startPeriodToday(today)
             assertEquals(1, repo.periodsFlow.first().size)
+            assertEquals(FlowIntensity.MEDIUM.code, db.cycleDao().getDailyLog(today.toEpochDay())?.flowCode)
 
             repo.endPeriodToday(today)
             assertTrue(repo.periodsFlow.first().isEmpty())
@@ -210,20 +236,20 @@ class LunaRobolectricTest {
     }
 
     @Test
-    fun `partner screen shows save name button when owner name changes`() {
+    fun `partner screen shows live online status badge without server address fields`() {
         var savedName = ""
         val state = LunaUiState(
             isLoaded = true,
             preferences = UserPreferences(isOnboarded = true, ownerName = "Аня"),
+            transient = TransientUiState(serverStatus = ServerConnectionStatus.ONLINE),
         )
 
         composeTestRule.setContent {
             LunaTheme {
                 PartnerScreen(
                     uiState = state,
-                    onCheckServer = {},
-                    onCreatePair = { _, _ -> },
-                    onJoinPair = { _, _ -> },
+                    onCreatePair = {},
+                    onJoinPair = {},
                     onSyncNow = {},
                     onDisconnectPair = {},
                     onSaveOwnerName = { savedName = it },
@@ -235,9 +261,120 @@ class LunaRobolectricTest {
         }
         composeTestRule.waitForIdle()
 
+        composeTestRule.onNodeWithTag("partner_connection_status_badge").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Онлайн").assertIsDisplayed()
         composeTestRule.onNodeWithTag("partner_owner_name_input").performScrollTo()
         composeTestRule.onNodeWithTag("partner_owner_name_input").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("partner_check_server_button").performScrollTo().assertIsDisplayed()
         assertEquals("", savedName)
+    }
+
+    @Test
+    fun `onboarding asks who you are and shows minimal partner setup without cycle controls`() {
+        composeTestRule.setContent {
+            LunaTheme {
+                OnboardingScreen(onComplete = { _, _, _, _, _, _ -> })
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("onboarding_role_chooser_title").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Кто вы?").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("onboarding_role_owner").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("onboarding_role_partner").performScrollTo().performClick()
+        composeTestRule.mainClock.advanceTimeBy(500L)
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("onboarding_partner_code_input").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("onboarding_cycle_plus").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("onboarding_start_button").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `partner home screen displays status, care tip and period alert without owner controls`() {
+        val now = System.currentTimeMillis()
+        val snap = PartnerSnapshotEntity(
+            pairCode = "LUNA72",
+            ownerName = "Аня",
+            cycleDay = 1,
+            cycleLength = 28,
+            periodLength = 5,
+            phaseName = "Менструация",
+            daysUntilNextPeriod = 27,
+            daysUntilOvulation = 13,
+            nextPeriodDateLabel = "25 янв.",
+            moodCodesCsv = "tender",
+            symptomCodesCsv = "needs_care",
+            note = "Хочется чая",
+            lastPeriodAlertAtMillis = now,
+            syncedAtMillis = now,
+        )
+        val state = LunaUiState(
+            isLoaded = true,
+            preferences = UserPreferences(
+                isOnboarded = true,
+                userRole = UserRole.PARTNER,
+                pairCode = "LUNA72",
+                lastPartnerSyncAt = now,
+            ),
+            partnerSnapshot = snap,
+            transient = TransientUiState(serverStatus = ServerConnectionStatus.ONLINE),
+        )
+
+        composeTestRule.setContent {
+            LunaTheme {
+                PartnerHomeScreen(
+                    uiState = state,
+                    onJoinPair = {},
+                    onSyncNow = {},
+                    onOpenSettings = {},
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("partner_home_status_badge").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Онлайн").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("partner_home_period_alert").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("partner_home_care_tip_card").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("partner_home_mood_card").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("today_period_action_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("nav_tab_calendar").assertDoesNotExist()
+    }
+
+    @Test
+    fun `partner settings hides cycle parameters and shows pair card and role switch`() {
+        val state = LunaUiState(
+            isLoaded = true,
+            preferences = UserPreferences(
+                isOnboarded = true,
+                userRole = UserRole.PARTNER,
+                pairCode = "LUNA72",
+            ),
+        )
+
+        composeTestRule.setContent {
+            LunaTheme {
+                SettingsScreen(
+                    uiState = state,
+                    onBack = {},
+                    onUpdateCycleSettings = { _, _, _ -> },
+                    onUpdateThemeMode = {},
+                    onSetSilentUpdates = {},
+                    onCheckUpdates = {},
+                    onDismissUpdate = {},
+                    onDownloadUpdate = {},
+                    isPartnerMode = true,
+                    onDisconnectPair = {},
+                    onSwitchRole = {},
+                    onTogglePartnerAlerts = {},
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("settings_cycle_card").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("settings_partner_card").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_switch_role_button").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_powered_by_argo").performScrollTo().assertIsDisplayed()
     }
 }

@@ -67,7 +67,7 @@ data class JoinPairResponse(
 
 sealed class SyncResult<out T> {
     data class Success<T>(val data: T) : SyncResult<T>()
-    data class Error(val messageRu: String) : SyncResult<Nothing>()
+    data class Error(val messageRu: String, val isServerOffline: Boolean = true) : SyncResult<Nothing>()
 }
 
 class PartnerSyncClient(
@@ -100,6 +100,8 @@ class PartnerSyncClient(
         val builder = Request.Builder()
             .url(url)
             .header("Accept", "application/json")
+            .header("Cache-Control", "no-cache, no-store")
+            .header("Pragma", "no-cache")
             .header("User-Agent", "LunaCycleApp/${BuildConfig.VERSION_NAME}")
         if (token.isNotBlank()) {
             builder.header("X-Pair-Token", token.trim())
@@ -108,61 +110,65 @@ class PartnerSyncClient(
     }
 
     private fun mapIoError(e: IOException, defaultMessage: String): String = when (e) {
-        is UnknownHostException -> "Не удалось найти адрес сервера. Проверьте IP-адрес или домен."
-        is ConnectException -> "Соединение отклонено. Проверьте, запущен ли сервер на ПК и открыт ли порт в брандмауэре."
-        is SocketTimeoutException -> "Сервер не ответил вовремя. Убедитесь, что телефон и ПК в одной сети Wi-Fi."
-        is SSLException -> "Ошибка защищённого соединения (HTTPS). Проверьте сертификат или используйте http:// в локальной сети."
+        is UnknownHostException -> "Нет связи. Проверьте интернет."
+        is ConnectException -> "Сервис сейчас офлайн. Попробуйте позже."
+        is SocketTimeoutException -> "Превышено время ожидания. Попробуйте позже."
+        is SSLException -> "Не удалось установить защищённое соединение."
         else -> defaultMessage
     }
 
+    private fun isOfflineHttpCode(code: Int): Boolean = code >= 500
+
     private fun mapHttpError(code: Int, context: String): String = when (code) {
-        400 -> "Некорректный запрос к серверу ($context, код 400)."
-        401, 403 -> "Доступ отклонён: неверный или устаревший токен пары (код $code). Переподключите пару."
+        400 -> "Не удалось выполнить запрос. Проверьте данные."
+        401, 403 -> "Доступ отклонён. Попробуйте переподключить пару."
         404 -> when (context) {
-            "health" -> "Сервер отвечает, но маршрут /api/health не найден (код 404)."
-            "join", "fetch" -> "Код пары не найден на сервере."
-            else -> "Маршрут API не найден на сервере ($context, код 404)."
+            "join", "fetch" -> "Код пары не найден."
+            else -> "Сервис временно недоступен."
         }
-        409 -> "Конфликт данных на сервере ($context, код 409)."
-        429 -> "Слишком много запросов к серверу. Попробуйте чуть позже."
-        in 500..599 -> "Внутренняя ошибка сервера на ПК (код $code). Проверьте логи сервера."
-        else -> "Сервер ответил неожиданным кодом $code ($context)."
+        409 -> "Конфликт данных. Попробуйте ещё раз."
+        429 -> "Слишком много запросов. Попробуйте через минуту."
+        in 500..599 -> "Сервис временно недоступен."
+        else -> "Не удалось выполнить синхронизацию."
     }
 
     suspend fun checkHealth(rawBaseUrl: String): SyncResult<Boolean> = withContext(Dispatchers.IO) {
         if (!isValidServerUrl(rawBaseUrl)) {
-            return@withContext SyncResult.Error("Укажите корректный адрес с http:// или https:// (например, http://192.168.1.50:8080).")
+            return@withContext SyncResult.Error("Сервис временно недоступен.")
         }
         val baseUrl = normalizeBaseUrl(rawBaseUrl)
         val request = baseRequestBuilder("$baseUrl/api/health").get().build()
         try {
             httpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    return@withContext SyncResult.Error(mapHttpError(response.code, "health"))
+                    return@withContext SyncResult.Error(
+                        mapHttpError(response.code, "health"),
+                        isServerOffline = isOfflineHttpCode(response.code),
+                    )
                 }
                 val body = response.body?.string().orEmpty()
                 val parsed = moshi.adapter(HealthResponse::class.java).fromJson(body)
                 if (parsed?.status.equals("ok", ignoreCase = true)) {
                     SyncResult.Success(true)
                 } else {
-                    SyncResult.Error("Сервер доступен, но вернул неожиданный ответ вместо {\"status\":\"ok\"}.")
+                    SyncResult.Error("Сервис временно недоступен.")
                 }
             }
-        } catch (e: JsonDataException) {
-            SyncResult.Error("По этому адресу отвечает не сервер «Луны» (неверный формат JSON).")
+        } catch (_: JsonDataException) {
+            SyncResult.Error("Сервис временно недоступен.")
         } catch (_: EOFException) {
-            SyncResult.Error("Сервер вернул пустой ответ на /api/health.")
+            SyncResult.Error("Сервис временно недоступен.")
         } catch (e: IOException) {
-            SyncResult.Error(mapIoError(e, "Нет связи с сервером на ПК. Проверьте, запущен ли он и включён ли Wi-Fi."))
-        } catch (e: Exception) {
-            SyncResult.Error("Ошибка проверки сервера: ${e.message ?: "неизвестная ошибка"}")
+            SyncResult.Error(mapIoError(e, "Нет связи. Попробуйте позже."))
+        } catch (_: Exception) {
+            SyncResult.Error("Нет связи. Попробуйте позже.")
         }
     }
 
     suspend fun createPair(rawBaseUrl: String, ownerName: String): SyncResult<CreatePairResponse> =
         withContext(Dispatchers.IO) {
             if (!isValidServerUrl(rawBaseUrl)) {
-                return@withContext SyncResult.Error("Сначала укажите корректный адрес сервера на ПК (с http:// или https://).")
+                return@withContext SyncResult.Error("Сервис временно недоступен.")
             }
             val baseUrl = normalizeBaseUrl(rawBaseUrl)
             val json = moshi.adapter(CreatePairRequest::class.java)
@@ -173,37 +179,41 @@ class PartnerSyncClient(
             try {
                 httpClient.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
-                        return@withContext SyncResult.Error(mapHttpError(response.code, "create"))
+                        return@withContext SyncResult.Error(
+                            mapHttpError(response.code, "create"),
+                            isServerOffline = isOfflineHttpCode(response.code),
+                        )
                     }
                     val body = response.body?.string().orEmpty()
                     val parsed = moshi.adapter(CreatePairResponse::class.java).fromJson(body)
                     if (parsed != null && isValidPairCode(parsed.pairCode) && parsed.ownerToken.isNotBlank()) {
                         SyncResult.Success(parsed.copy(pairCode = parsed.pairCode.trim().uppercase()))
-                    } else if (parsed != null && parsed.pairCode.isNotBlank() && parsed.ownerToken.isBlank()) {
-                        SyncResult.Error("Сервер не вернул ownerToken для пары.")
                     } else {
-                        SyncResult.Error("Сервер не вернул корректный код пары.")
+                        SyncResult.Error("Не удалось создать код пары. Попробуйте позже.")
                     }
                 }
             } catch (_: JsonDataException) {
-                SyncResult.Error("Неверный формат ответа сервера при создании пары.")
+                SyncResult.Error("Не удалось создать код пары. Попробуйте позже.")
             } catch (_: EOFException) {
-                SyncResult.Error("Сервер вернул пустой ответ при создании пары.")
+                SyncResult.Error("Не удалось создать код пары. Попробуйте позже.")
             } catch (e: IOException) {
-                SyncResult.Error(mapIoError(e, "Сервер на ПК недоступен. Проверьте подключение."))
-            } catch (e: Exception) {
-                SyncResult.Error("Ошибка создания пары: ${e.message ?: "неизвестная ошибка"}")
+                SyncResult.Error(mapIoError(e, "Нет связи. Попробуйте позже."))
+            } catch (_: Exception) {
+                SyncResult.Error("Не удалось создать код пары. Попробуйте позже.")
             }
         }
 
     suspend fun joinPair(rawBaseUrl: String, pairCode: String): SyncResult<JoinPairResponse> =
         withContext(Dispatchers.IO) {
             if (!isValidServerUrl(rawBaseUrl)) {
-                return@withContext SyncResult.Error("Укажите корректный адрес сервера на ПК.")
+                return@withContext SyncResult.Error("Сервис временно недоступен.")
             }
             val cleanCode = pairCode.trim().uppercase()
             if (!isValidPairCode(cleanCode)) {
-                return@withContext SyncResult.Error("Код пары должен содержать от 4 до 16 латинских букв или цифр.")
+                return@withContext SyncResult.Error(
+                    "Код пары должен содержать от 4 до 16 латинских букв или цифр.",
+                    isServerOffline = false,
+                )
             }
             val baseUrl = normalizeBaseUrl(rawBaseUrl)
             val json = moshi.adapter(JoinPairRequest::class.java).toJson(JoinPairRequest(cleanCode))
@@ -213,26 +223,27 @@ class PartnerSyncClient(
             try {
                 httpClient.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
-                        return@withContext SyncResult.Error(mapHttpError(response.code, "join"))
+                        return@withContext SyncResult.Error(
+                            mapHttpError(response.code, "join"),
+                            isServerOffline = isOfflineHttpCode(response.code),
+                        )
                     }
                     val body = response.body?.string().orEmpty()
                     val parsed = moshi.adapter(JoinPairResponse::class.java).fromJson(body)
                     if (parsed != null && isValidPairCode(parsed.pairCode) && parsed.partnerToken.isNotBlank()) {
                         SyncResult.Success(parsed.copy(pairCode = parsed.pairCode.trim().uppercase()))
-                    } else if (parsed != null && parsed.pairCode.isNotBlank() && parsed.partnerToken.isBlank()) {
-                        SyncResult.Error("Сервер не вернул partnerToken для чтения статуса.")
                     } else {
-                        SyncResult.Error("Некорректный ответ сервера при входе в пару.")
+                        SyncResult.Error("Не удалось подключиться к паре. Попробуйте позже.")
                     }
                 }
             } catch (_: JsonDataException) {
-                SyncResult.Error("Неверный формат ответа сервера при входе в пару.")
+                SyncResult.Error("Не удалось подключиться к паре. Попробуйте позже.")
             } catch (_: EOFException) {
-                SyncResult.Error("Сервер вернул пустой ответ при входе в пару.")
+                SyncResult.Error("Не удалось подключиться к паре. Попробуйте позже.")
             } catch (e: IOException) {
-                SyncResult.Error(mapIoError(e, "Нет связи с сервером на ПК."))
-            } catch (e: Exception) {
-                SyncResult.Error("Ошибка подключения к паре: ${e.message ?: "неизвестная ошибка"}")
+                SyncResult.Error(mapIoError(e, "Нет связи. Попробуйте позже."))
+            } catch (_: Exception) {
+                SyncResult.Error("Не удалось подключиться к паре. Попробуйте позже.")
             }
         }
 
@@ -244,7 +255,10 @@ class PartnerSyncClient(
     ): SyncResult<Unit> = withContext(Dispatchers.IO) {
         val cleanCode = pairCode.trim().uppercase()
         if (!isValidServerUrl(rawBaseUrl) || !isValidPairCode(cleanCode)) {
-            return@withContext SyncResult.Error("Сервер или код пары не настроены.")
+            return@withContext SyncResult.Error(
+                "Пара не подключена.",
+                isServerOffline = false,
+            )
         }
         val baseUrl = normalizeBaseUrl(rawBaseUrl)
         val json = moshi.adapter(PartnerStatusPayload::class.java).toJson(payload)
@@ -256,13 +270,16 @@ class PartnerSyncClient(
                 if (response.isSuccessful) {
                     SyncResult.Success(Unit)
                 } else {
-                    SyncResult.Error(mapHttpError(response.code, "push"))
+                    SyncResult.Error(
+                        mapHttpError(response.code, "push"),
+                        isServerOffline = isOfflineHttpCode(response.code),
+                    )
                 }
             }
         } catch (e: IOException) {
-            SyncResult.Error(mapIoError(e, "Не удалось отправить статус на сервер ПК."))
-        } catch (e: Exception) {
-            SyncResult.Error("Ошибка синхронизации: ${e.message ?: "неизвестная ошибка"}")
+            SyncResult.Error(mapIoError(e, "Не удалось обновить данные. Попробуйте позже."))
+        } catch (_: Exception) {
+            SyncResult.Error("Не удалось обновить данные. Попробуйте позже.")
         }
     }
 
@@ -273,7 +290,10 @@ class PartnerSyncClient(
     ): SyncResult<PartnerStatusPayload> = withContext(Dispatchers.IO) {
         val cleanCode = pairCode.trim().uppercase()
         if (!isValidServerUrl(rawBaseUrl) || !isValidPairCode(cleanCode)) {
-            return@withContext SyncResult.Error("Укажите адрес сервера и корректный код пары.")
+            return@withContext SyncResult.Error(
+                "Введите корректный код пары.",
+                isServerOffline = false,
+            )
         }
         val baseUrl = normalizeBaseUrl(rawBaseUrl)
         val request = baseRequestBuilder("$baseUrl/api/pair/$cleanCode/status", token)
@@ -282,24 +302,27 @@ class PartnerSyncClient(
         try {
             httpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    return@withContext SyncResult.Error(mapHttpError(response.code, "fetch"))
+                    return@withContext SyncResult.Error(
+                        mapHttpError(response.code, "fetch"),
+                        isServerOffline = isOfflineHttpCode(response.code),
+                    )
                 }
                 val body = response.body?.string().orEmpty()
                 val parsed = moshi.adapter(PartnerStatusPayload::class.java).fromJson(body)
                 if (parsed != null) {
                     SyncResult.Success(parsed)
                 } else {
-                    SyncResult.Error("Не удалось прочитать ответ сервера.")
+                    SyncResult.Error("Не удалось получить данные. Попробуйте позже.")
                 }
             }
         } catch (_: JsonDataException) {
-            SyncResult.Error("Неверный формат статуса, полученного от сервера.")
+            SyncResult.Error("Не удалось получить данные. Попробуйте позже.")
         } catch (_: EOFException) {
-            SyncResult.Error("Сервер вернул пустой ответ статуса.")
+            SyncResult.Error("Не удалось получить данные. Попробуйте позже.")
         } catch (e: IOException) {
-            SyncResult.Error(mapIoError(e, "Сервер на ПК сейчас недоступен."))
-        } catch (e: Exception) {
-            SyncResult.Error("Ошибка загрузки статуса: ${e.message ?: "неизвестная ошибка"}")
+            SyncResult.Error(mapIoError(e, "Нет связи. Попробуйте позже."))
+        } catch (_: Exception) {
+            SyncResult.Error("Не удалось получить данные. Попробуйте позже.")
         }
     }
 
@@ -315,9 +338,11 @@ class PartnerSyncClient(
 
     companion object {
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
-            .writeTimeout(8, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .writeTimeout(12, TimeUnit.SECONDS)
+            .callTimeout(18, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .build()
     }
 }

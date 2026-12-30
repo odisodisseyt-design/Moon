@@ -1,9 +1,12 @@
 package com.example.ui
 
+import android.content.ActivityNotFoundException
 import android.content.Context
-import android.os.SystemClock
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -12,6 +15,7 @@ import com.example.BuildConfig
 import com.example.data.local.PartnerSnapshotEntity
 import com.example.data.local.UserPreferences
 import com.example.data.remote.ApkCacheManager
+import com.example.data.remote.GitHubDomainPolicy
 import com.example.data.remote.PartnerStatusPayload
 import com.example.data.remote.ReleaseCheckOutcome
 import com.example.data.remote.SyncResult
@@ -30,15 +34,35 @@ import com.example.domain.model.SymptomOption
 import com.example.domain.model.UserRole
 import com.example.domain.model.formatDaysCountRu
 import com.example.notifications.LunaNotificationHelper
+import com.example.workers.WorkScheduler
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
+import java.net.URI
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+
+enum class ServerConnectionStatus {
+    CHECKING,
+    ONLINE,
+    OFFLINE,
+}
 
 data class TransientUiState(
     val calendarYear: Int = CycleDate.today().year,
@@ -49,7 +73,9 @@ data class TransientUiState(
     val dayLogTargetDate: CycleDate = CycleDate.today(),
     val isPeriodStartPromptVisible: Boolean = false,
     val showPartnerPreviewInOwnerMode: Boolean = false,
+    val serverStatus: ServerConnectionStatus = ServerConnectionStatus.CHECKING,
     val isSyncingServer: Boolean = false,
+    val isAutoSyncing: Boolean = false,
     val syncStatusMessage: String = "",
     val syncStatusIsError: Boolean = false,
     val isCheckingUpdates: Boolean = false,
@@ -128,22 +154,188 @@ class LunaViewModel(
         initialValue = LunaUiState(),
     )
 
-    init {
-        runStartupBackgroundChecks()
-        startAutoSyncLoop()
+    private data class OwnerSyncFingerprint(
+        val pairCode: String,
+        val ownerName: String,
+        val sharePhase: Boolean,
+        val shareMoods: Boolean,
+        val cycleLength: Int,
+        val periodLength: Int,
+        val lastPeriodStartEpochDay: Long,
+        val lastSentPeriodAlertAtMillis: Long,
+        val periods: List<PeriodInterval>,
+        val todayEpochDay: Long,
+        val todayMoods: List<MoodOption>,
+        val todaySymptoms: List<SymptomOption>,
+        val todayNote: String,
+    )
+
+    private val isAppInForeground = MutableStateFlow(true)
+    private val syncMutex = Mutex()
+    private val ownerDataRevision = AtomicLong(0L)
+    private val pushedOwnerRevision = AtomicLong(0L)
+    @Volatile
+    private var lastPushedFingerprint: OwnerSyncFingerprint? = null
+    private var networkCallbackRegistered = false
+    private val connectivityManager: ConnectivityManager? =
+        appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            if (isAppInForeground.value) {
+                viewModelScope.launch { triggerImmediateSync() }
+            }
+        }
+
+        override fun onLost(network: Network) {
+            updateServerStatus(ServerConnectionStatus.OFFLINE)
+        }
     }
 
-    private fun startAutoSyncLoop() {
+    init {
+        registerNetworkCallback()
+        runStartupBackgroundChecks()
+        observeOwnerDataChangesForAutoPush()
+        startRealtimeStatusAndSyncLoop()
+    }
+
+    fun setAppInForeground(inForeground: Boolean) {
+        val wasForeground = isAppInForeground.value
+        isAppInForeground.value = inForeground
+        if (inForeground && !wasForeground) {
+            viewModelScope.launch { triggerImmediateSync() }
+        }
+    }
+
+    fun onPartnerScreenVisible() {
+        viewModelScope.launch { triggerImmediateSync() }
+    }
+
+    private fun hasPendingOwnerPush(): Boolean =
+        ownerDataRevision.get() > pushedOwnerRevision.get()
+
+    private fun buildOwnerFingerprint(
+        prefs: UserPreferences,
+        periods: List<PeriodInterval>,
+        todayLog: DayLogSnapshot?,
+        todayEpochDay: Long,
+    ): OwnerSyncFingerprint = OwnerSyncFingerprint(
+        pairCode = prefs.pairCode,
+        ownerName = prefs.ownerName,
+        sharePhase = prefs.sharePhaseWithPartner,
+        shareMoods = prefs.shareMoodsWithPartner,
+        cycleLength = prefs.cycleSettings.cycleLength,
+        periodLength = prefs.cycleSettings.periodLength,
+        lastPeriodStartEpochDay = prefs.cycleSettings.lastPeriodStartEpochDay,
+        lastSentPeriodAlertAtMillis = prefs.lastSentPeriodAlertAtMillis,
+        periods = periods,
+        todayEpochDay = todayEpochDay,
+        todayMoods = todayLog?.moods.orEmpty(),
+        todaySymptoms = todayLog?.symptoms.orEmpty(),
+        todayNote = todayLog?.note.orEmpty(),
+    )
+
+    @OptIn(FlowPreview::class)
+    private fun observeOwnerDataChangesForAutoPush() {
         viewModelScope.launch {
-            while (true) {
-                kotlinx.coroutines.delay(20_000L)
-                val prefs = container.preferencesRepository.getSnapshot()
-                if (prefs.serverBaseUrl.isBlank() || prefs.pairCode.isBlank()) continue
-                if (transientState.value.isSyncingServer) continue
-                when (prefs.userRole) {
-                    UserRole.PARTNER -> fetchPartnerStatusFromServer(showUiFeedback = false)
-                    UserRole.OWNER -> pushOwnerStatusIfConfigured(showUiFeedback = false)
+            combine(
+                container.preferencesRepository.preferencesFlow,
+                container.cycleRepository.periodsFlow,
+                container.cycleRepository.logsFlow,
+            ) { prefs, periods, logs ->
+                if (!prefs.isOnboarded ||
+                    prefs.userRole != UserRole.OWNER ||
+                    prefs.pairCode.isBlank() ||
+                    prefs.ownerPairToken.isBlank()
+                ) {
+                    null
+                } else {
+                    val todayEpoch = CycleDate.today().toEpochDay()
+                    buildOwnerFingerprint(prefs, periods, logs[todayEpoch], todayEpoch)
                 }
+            }
+                .distinctUntilChanged()
+                .drop(1)
+                .debounce(250L)
+                .collect { fingerprint ->
+                    if (fingerprint != null && fingerprint != lastPushedFingerprint) {
+                        ownerDataRevision.incrementAndGet()
+                        pushOwnerStatusIfConfigured(showUiFeedback = false)
+                    }
+                }
+        }
+    }
+
+    private suspend fun triggerImmediateSync() {
+        val prefs = container.preferencesRepository.getSnapshot()
+        if (prefs.pairCode.isBlank()) {
+            probeServerStatus()
+            return
+        }
+        when (prefs.userRole) {
+            UserRole.PARTNER -> fetchPartnerStatusFromServer(showUiFeedback = false)
+            UserRole.OWNER -> pushOwnerStatusIfConfigured(showUiFeedback = false)
+        }
+    }
+
+    private fun registerNetworkCallback() {
+        try {
+            connectivityManager?.registerDefaultNetworkCallback(networkCallback)
+            networkCallbackRegistered = true
+        } catch (_: Exception) {
+            networkCallbackRegistered = false
+        }
+    }
+
+    override fun onCleared() {
+        if (networkCallbackRegistered) {
+            try {
+                connectivityManager?.unregisterNetworkCallback(networkCallback)
+            } catch (_: Exception) {
+                // Игнорируем ошибку, если коллбэк уже снят системой
+            }
+            networkCallbackRegistered = false
+        }
+        super.onCleared()
+    }
+
+    private fun updateServerStatus(status: ServerConnectionStatus) {
+        if (transientState.value.serverStatus != status) {
+            transientState.update { it.copy(serverStatus = status) }
+        }
+    }
+
+    private suspend fun probeServerStatus() {
+        val prefs = container.preferencesRepository.getSnapshot()
+        val url = prefs.serverBaseUrl.ifBlank { BuildConfig.DEFAULT_SERVER_URL }
+        when (val res = container.partnerSyncClient.checkHealth(url)) {
+            is SyncResult.Success -> updateServerStatus(ServerConnectionStatus.ONLINE)
+            is SyncResult.Error -> updateServerStatus(
+                if (res.isServerOffline) ServerConnectionStatus.OFFLINE else ServerConnectionStatus.ONLINE
+            )
+        }
+    }
+
+    private fun startRealtimeStatusAndSyncLoop() {
+        viewModelScope.launch {
+            var tick = 0
+            while (true) {
+                if (isAppInForeground.value && !transientState.value.isSyncingServer) {
+                    val prefs = container.preferencesRepository.getSnapshot()
+                    if (prefs.pairCode.isBlank()) {
+                        if (tick % 2 == 0) probeServerStatus()
+                    } else if (prefs.userRole == UserRole.PARTNER) {
+                        fetchPartnerStatusFromServer(showUiFeedback = false)
+                    } else {
+                        if (hasPendingOwnerPush() || tick % 4 == 0) {
+                            pushOwnerStatusIfConfigured(showUiFeedback = false)
+                        } else if (tick % 2 == 0) {
+                            probeServerStatus()
+                        }
+                    }
+                    tick++
+                }
+                delay(5_000L)
             }
         }
     }
@@ -164,12 +356,15 @@ class LunaViewModel(
                     performGitHubCheck(prefs, showFeedback = false)
                 }
             }
-            if (prefs.isOnboarded &&
-                prefs.userRole == UserRole.PARTNER &&
-                prefs.serverBaseUrl.isNotBlank() &&
-                prefs.pairCode.isNotBlank()
-            ) {
-                fetchPartnerStatusFromServer()
+        }
+        viewModelScope.launch {
+            val prefs = container.preferencesRepository.getSnapshot()
+            if (prefs.isOnboarded && prefs.pairCode.isNotBlank()) {
+                if (prefs.userRole == UserRole.PARTNER) {
+                    fetchPartnerStatusFromServer()
+                } else {
+                    pushOwnerStatusIfConfigured(showUiFeedback = false)
+                }
             }
         }
     }
@@ -180,6 +375,7 @@ class LunaViewModel(
         periodLength: Int,
         lastPeriodStartEpochDay: Long,
         ownerName: String,
+        initialPairCode: String = "",
     ) {
         viewModelScope.launch {
             container.preferencesRepository.completeOnboarding(
@@ -191,6 +387,11 @@ class LunaViewModel(
             )
             if (role == UserRole.OWNER) {
                 container.cycleRepository.seedInitialPeriodIfNeeded(lastPeriodStartEpochDay, periodLength)
+            } else {
+                val cleanCode = initialPairCode.trim().uppercase()
+                if (cleanCode.isNotBlank()) {
+                    joinPairOnServer(cleanCode)
+                }
             }
         }
     }
@@ -205,7 +406,7 @@ class LunaViewModel(
             }
         } else {
             val prefs = state.preferences
-            val hasPartner = prefs.pairCode.isNotBlank() && prefs.serverBaseUrl.isNotBlank()
+            val hasPartner = prefs.pairCode.isNotBlank()
             if (hasPartner && prefs.notifyPartnerOnStart) {
                 transientState.update { it.copy(isPeriodStartPromptVisible = true) }
             } else {
@@ -398,6 +599,29 @@ class LunaViewModel(
     fun updateUserRole(role: UserRole) {
         viewModelScope.launch {
             container.preferencesRepository.updateUserRole(role)
+            transientState.update {
+                it.copy(
+                    syncStatusMessage = "",
+                    syncStatusIsError = false,
+                    showPartnerPreviewInOwnerMode = false,
+                )
+            }
+            triggerImmediateSync()
+        }
+    }
+
+    fun updatePartnerAlertsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            val prefs = container.preferencesRepository.getSnapshot()
+            container.preferencesRepository.updateNotificationSettings(
+                notifyBeforePeriod = prefs.notifyBeforePeriod,
+                notifyBeforeDays = prefs.notifyBeforeDays,
+                notifyOnPeriodDay = prefs.notifyOnPeriodDay,
+                notifyOnOvulation = prefs.notifyOnOvulation,
+                notifyPartnerAlerts = enabled,
+                hour = prefs.notificationHour,
+                minute = prefs.notificationMinute,
+            )
         }
     }
 
@@ -475,24 +699,25 @@ class LunaViewModel(
         }
     }
 
-    fun checkServerHealth(serverUrl: String) {
+    fun checkServerHealth() {
         viewModelScope.launch {
             transientState.update {
-                it.copy(isSyncingServer = true, syncStatusMessage = "", syncStatusIsError = false)
+                it.copy(
+                    isSyncingServer = true,
+                    serverStatus = ServerConnectionStatus.CHECKING,
+                    syncStatusMessage = "",
+                    syncStatusIsError = false,
+                )
             }
+            val existing = container.preferencesRepository.getSnapshot()
+            val serverUrl = existing.serverBaseUrl.ifBlank { BuildConfig.DEFAULT_SERVER_URL }
             when (val res = container.partnerSyncClient.checkHealth(serverUrl)) {
                 is SyncResult.Success -> {
-                    val existing = container.preferencesRepository.getSnapshot()
-                    container.preferencesRepository.updateServerConnection(
-                        serverBaseUrl = serverUrl,
-                        pairCode = existing.pairCode,
-                        ownerPairToken = existing.ownerPairToken,
-                        partnerPairToken = existing.partnerPairToken,
-                    )
                     transientState.update {
                         it.copy(
                             isSyncingServer = false,
-                            syncStatusMessage = "Сервер на ПК успешно отвечает.",
+                            serverStatus = ServerConnectionStatus.ONLINE,
+                            syncStatusMessage = "",
                             syncStatusIsError = false,
                         )
                     }
@@ -501,6 +726,7 @@ class LunaViewModel(
                     transientState.update {
                         it.copy(
                             isSyncingServer = false,
+                            serverStatus = ServerConnectionStatus.OFFLINE,
                             syncStatusMessage = res.messageRu,
                             syncStatusIsError = true,
                         )
@@ -510,12 +736,14 @@ class LunaViewModel(
         }
     }
 
-    fun createPairOnServer(serverUrl: String, ownerName: String) {
+    fun createPairOnServer(ownerName: String) {
         val cleanOwnerName = ownerName.trim().ifBlank { "Любимая" }
         viewModelScope.launch {
             transientState.update {
                 it.copy(isSyncingServer = true, syncStatusMessage = "", syncStatusIsError = false)
             }
+            val existing = container.preferencesRepository.getSnapshot()
+            val serverUrl = existing.serverBaseUrl.ifBlank { BuildConfig.DEFAULT_SERVER_URL }
             when (val res = container.partnerSyncClient.createPair(serverUrl, cleanOwnerName)) {
                 is SyncResult.Success -> {
                     container.preferencesRepository.updateOwnerName(cleanOwnerName)
@@ -523,9 +751,10 @@ class LunaViewModel(
                         serverBaseUrl = serverUrl,
                         pairCode = res.data.pairCode,
                         ownerPairToken = res.data.ownerToken,
-                        partnerPairToken = container.preferencesRepository.getSnapshot().partnerPairToken,
+                        partnerPairToken = existing.partnerPairToken,
                     )
                     container.preferencesRepository.updateLastSentPeriodAlertAt(0L)
+                    updateServerStatus(ServerConnectionStatus.ONLINE)
                     pushOwnerStatusIfConfigured(overridePeriodAlertAtMillis = 0L)
                     transientState.update {
                         it.copy(
@@ -536,6 +765,7 @@ class LunaViewModel(
                     }
                 }
                 is SyncResult.Error -> {
+                    updateServerStatus(ServerConnectionStatus.OFFLINE)
                     transientState.update {
                         it.copy(
                             isSyncingServer = false,
@@ -548,19 +778,22 @@ class LunaViewModel(
         }
     }
 
-    fun joinPairOnServer(serverUrl: String, pairCode: String) {
+    fun joinPairOnServer(pairCode: String) {
         viewModelScope.launch {
             transientState.update {
                 it.copy(isSyncingServer = true, syncStatusMessage = "", syncStatusIsError = false)
             }
+            val existing = container.preferencesRepository.getSnapshot()
+            val serverUrl = existing.serverBaseUrl.ifBlank { BuildConfig.DEFAULT_SERVER_URL }
             when (val res = container.partnerSyncClient.joinPair(serverUrl, pairCode)) {
                 is SyncResult.Success -> {
                     container.preferencesRepository.updateServerConnection(
                         serverBaseUrl = serverUrl,
                         pairCode = res.data.pairCode,
-                        ownerPairToken = container.preferencesRepository.getSnapshot().ownerPairToken,
+                        ownerPairToken = existing.ownerPairToken,
                         partnerPairToken = res.data.partnerToken,
                     )
+                    updateServerStatus(ServerConnectionStatus.ONLINE)
                     res.data.status?.let { payload ->
                         saveSyncedPartnerSnapshot(res.data.pairCode, payload, fireAlert = false)
                     }
@@ -613,38 +846,17 @@ class LunaViewModel(
         }
     }
 
-    fun buildCurrentPartnerPayload(periodAlertAtMillis: Long = 0L): PartnerStatusPayload {
-        val state = uiState.value
-        val prefs = state.preferences
-        val summary = state.summary
-        val todayLog = state.todayLog
-        return PartnerStatusPayload(
-            ownerName = prefs.ownerName.ifBlank { "Любимая" },
-            cycleDay = if (prefs.sharePhaseWithPartner) summary.cycleDay else 0,
-            cycleLength = summary.cycleLength,
-            periodLength = summary.periodLength,
-            phaseName = if (prefs.sharePhaseWithPartner) summary.currentPhase.titleRu else "Личный статус",
-            daysUntilNextPeriod = if (prefs.sharePhaseWithPartner) summary.daysUntilNextPeriod else -1,
-            daysUntilOvulation = if (prefs.sharePhaseWithPartner) summary.daysUntilOvulation else -1,
-            nextPeriodDateLabel = if (prefs.sharePhaseWithPartner) summary.nextPeriodDate.formatShortRu() else "",
-            moods = if (prefs.shareMoodsWithPartner) todayLog?.moods?.map { it.code }.orEmpty() else emptyList(),
-            symptoms = if (prefs.shareMoodsWithPartner) todayLog?.symptoms?.map { it.code }.orEmpty() else emptyList(),
-            note = if (prefs.shareMoodsWithPartner) todayLog?.note.orEmpty() else "",
-            lastPeriodAlertAtMillis = periodAlertAtMillis,
-            updatedAtMillis = System.currentTimeMillis(),
-        )
-    }
-
     private suspend fun buildFreshPartnerPayload(
         prefs: UserPreferences,
         periodAlertAtMillis: Long,
-    ): PartnerStatusPayload {
+    ): Pair<PartnerStatusPayload, OwnerSyncFingerprint> {
         val today = CycleDate.today()
+        val todayEpoch = today.toEpochDay()
         val periods = container.cycleRepository.periodsFlow.first()
         val logs = container.cycleRepository.logsFlow.first()
         val summary = CycleCalculator.calculateSummary(prefs.cycleSettings, periods, today)
-        val todayLog = logs[today.toEpochDay()]
-        return PartnerStatusPayload(
+        val todayLog = logs[todayEpoch]
+        val payload = PartnerStatusPayload(
             ownerName = prefs.ownerName.ifBlank { "Любимая" },
             cycleDay = if (prefs.sharePhaseWithPartner) summary.cycleDay else 0,
             cycleLength = summary.cycleLength,
@@ -659,118 +871,197 @@ class LunaViewModel(
             lastPeriodAlertAtMillis = periodAlertAtMillis,
             updatedAtMillis = System.currentTimeMillis(),
         )
+        val fingerprint = buildOwnerFingerprint(
+            prefs = prefs.copy(lastSentPeriodAlertAtMillis = periodAlertAtMillis),
+            periods = periods,
+            todayLog = todayLog,
+            todayEpochDay = todayEpoch,
+        )
+        return payload to fingerprint
     }
 
     private suspend fun pushOwnerStatusIfConfigured(
         overridePeriodAlertAtMillis: Long? = null,
         showUiFeedback: Boolean = false,
     ) {
-        val prefs = container.preferencesRepository.getSnapshot()
-        if (prefs.userRole != UserRole.OWNER ||
-            prefs.serverBaseUrl.isBlank() ||
-            prefs.pairCode.isBlank()
-        ) {
-            if (showUiFeedback) {
-                transientState.update {
-                    it.copy(
-                        syncStatusMessage = "Укажите адрес сервера на ПК и создайте код пары.",
-                        syncStatusIsError = true,
-                    )
-                }
-            }
-            return
-        }
-        if (prefs.ownerPairToken.isBlank()) {
-            if (showUiFeedback) {
-                transientState.update {
-                    it.copy(
-                        syncStatusMessage = "Токен владельца потерян. Нажмите «Отключить», затем создайте новый код пары.",
-                        syncStatusIsError = true,
-                    )
-                }
-            }
-            return
-        }
-        if (showUiFeedback) {
-            transientState.update { it.copy(isSyncingServer = true, syncStatusMessage = "") }
-        }
-        val effectiveAlertAt = overridePeriodAlertAtMillis ?: prefs.lastSentPeriodAlertAtMillis
-        val payload = buildFreshPartnerPayload(prefs, effectiveAlertAt)
-        when (val res = container.partnerSyncClient.pushStatus(
-            prefs.serverBaseUrl,
-            prefs.pairCode,
-            prefs.ownerPairToken,
-            payload,
-        )) {
-            is SyncResult.Success -> {
-                container.preferencesRepository.markPartnerAlertHandled(0L, System.currentTimeMillis())
+        val revisionToPush = ownerDataRevision.incrementAndGet()
+        syncMutex.withLock {
+            val prefs = container.preferencesRepository.getSnapshot()
+            val serverUrl = prefs.serverBaseUrl.ifBlank { BuildConfig.DEFAULT_SERVER_URL }
+            if (prefs.userRole != UserRole.OWNER || prefs.pairCode.isBlank()) {
+                pushedOwnerRevision.set(revisionToPush)
                 if (showUiFeedback) {
                     transientState.update {
                         it.copy(
-                            isSyncingServer = false,
-                            syncStatusMessage = "Статус передан на сервер ПК.",
-                            syncStatusIsError = false,
-                        )
-                    }
-                }
-            }
-            is SyncResult.Error -> {
-                if (showUiFeedback) {
-                    transientState.update {
-                        it.copy(
-                            isSyncingServer = false,
-                            syncStatusMessage = res.messageRu,
+                            syncStatusMessage = "Сначала создайте код пары.",
                             syncStatusIsError = true,
                         )
                     }
+                }
+                return
+            }
+            if (prefs.ownerPairToken.isBlank()) {
+                if (showUiFeedback) {
+                    transientState.update {
+                        it.copy(
+                            syncStatusMessage = "Нажмите «Отвязать» и создайте новый код пары.",
+                            syncStatusIsError = true,
+                        )
+                    }
+                }
+                return
+            }
+            transientState.update {
+                if (showUiFeedback) {
+                    it.copy(isSyncingServer = true, isAutoSyncing = false, syncStatusMessage = "")
+                } else {
+                    it.copy(isAutoSyncing = true)
+                }
+            }
+            try {
+                val effectiveAlertAt = overridePeriodAlertAtMillis ?: prefs.lastSentPeriodAlertAtMillis
+                val (payload, fingerprint) = buildFreshPartnerPayload(prefs, effectiveAlertAt)
+                var result = container.partnerSyncClient.pushStatus(
+                    serverUrl,
+                    prefs.pairCode,
+                    prefs.ownerPairToken,
+                    payload,
+                )
+                // Быстрый повтор при разовом обрыве связи или "проснувшемся" туннеле
+                if (result is SyncResult.Error && result.isServerOffline) {
+                    delay(1_500L)
+                    result = container.partnerSyncClient.pushStatus(
+                        serverUrl,
+                        prefs.pairCode,
+                        prefs.ownerPairToken,
+                        payload,
+                    )
+                }
+                when (val res = result) {
+                    is SyncResult.Success -> {
+                        if (revisionToPush > pushedOwnerRevision.get()) {
+                            pushedOwnerRevision.set(revisionToPush)
+                        }
+                        lastPushedFingerprint = fingerprint
+                        updateServerStatus(ServerConnectionStatus.ONLINE)
+                        container.preferencesRepository.markPartnerAlertHandled(0L, System.currentTimeMillis())
+                        if (showUiFeedback) {
+                            transientState.update {
+                                it.copy(
+                                    syncStatusMessage = "Данные обновлены.",
+                                    syncStatusIsError = false,
+                                )
+                            }
+                        } else if (transientState.value.syncStatusIsError) {
+                            transientState.update {
+                                it.copy(syncStatusMessage = "", syncStatusIsError = false)
+                            }
+                        }
+                    }
+                    is SyncResult.Error -> {
+                        updateServerStatus(
+                            if (res.isServerOffline) ServerConnectionStatus.OFFLINE else ServerConnectionStatus.ONLINE
+                        )
+                        if (res.isServerOffline) {
+                            WorkScheduler.enqueueOwnerStatusPush(appContext)
+                        }
+                        if (showUiFeedback) {
+                            transientState.update {
+                                it.copy(
+                                    syncStatusMessage = res.messageRu,
+                                    syncStatusIsError = true,
+                                )
+                            }
+                        }
+                    }
+                }
+            } finally {
+                transientState.update {
+                    it.copy(
+                        isSyncingServer = if (showUiFeedback) false else it.isSyncingServer,
+                        isAutoSyncing = false,
+                    )
                 }
             }
         }
     }
 
     private suspend fun fetchPartnerStatusFromServer(showUiFeedback: Boolean = false) {
-        val prefs = container.preferencesRepository.getSnapshot()
-        if (prefs.serverBaseUrl.isBlank() || prefs.pairCode.isBlank()) {
-            if (showUiFeedback) {
-                transientState.update {
-                    it.copy(
-                        syncStatusMessage = "Введите адрес сервера и код пары.",
-                        syncStatusIsError = true,
-                    )
-                }
-            }
-            return
-        }
-        if (showUiFeedback) {
-            transientState.update { it.copy(isSyncingServer = true, syncStatusMessage = "") }
-        }
-        val token = if (prefs.userRole == UserRole.PARTNER) prefs.partnerPairToken else prefs.ownerPairToken
-        when (val res = container.partnerSyncClient.fetchStatus(
-            prefs.serverBaseUrl,
-            prefs.pairCode,
-            token,
-        )) {
-            is SyncResult.Success -> {
-                saveSyncedPartnerSnapshot(prefs.pairCode, res.data, fireAlert = prefs.notifyPartnerAlerts)
+        syncMutex.withLock {
+            val prefs = container.preferencesRepository.getSnapshot()
+            val serverUrl = prefs.serverBaseUrl.ifBlank { BuildConfig.DEFAULT_SERVER_URL }
+            if (prefs.pairCode.isBlank()) {
                 if (showUiFeedback) {
                     transientState.update {
                         it.copy(
-                            isSyncingServer = false,
-                            syncStatusMessage = "Состояние партнёрши обновлено.",
-                            syncStatusIsError = false,
-                        )
-                    }
-                }
-            }
-            is SyncResult.Error -> {
-                if (showUiFeedback) {
-                    transientState.update {
-                        it.copy(
-                            isSyncingServer = false,
-                            syncStatusMessage = res.messageRu,
+                            syncStatusMessage = "Введите код пары.",
                             syncStatusIsError = true,
                         )
                     }
+                }
+                return
+            }
+            val token = if (prefs.userRole == UserRole.PARTNER) prefs.partnerPairToken else prefs.ownerPairToken
+            if (token.isBlank()) {
+                if (showUiFeedback) {
+                    transientState.update {
+                        it.copy(
+                            syncStatusMessage = "Подключитесь по коду пары ещё раз.",
+                            syncStatusIsError = true,
+                        )
+                    }
+                }
+                return
+            }
+            transientState.update {
+                if (showUiFeedback) {
+                    it.copy(isSyncingServer = true, isAutoSyncing = false, syncStatusMessage = "")
+                } else {
+                    it.copy(isAutoSyncing = true)
+                }
+            }
+            try {
+                when (val res = container.partnerSyncClient.fetchStatus(
+                    serverUrl,
+                    prefs.pairCode,
+                    token,
+                )) {
+                    is SyncResult.Success -> {
+                        updateServerStatus(ServerConnectionStatus.ONLINE)
+                        saveSyncedPartnerSnapshot(prefs.pairCode, res.data, fireAlert = prefs.notifyPartnerAlerts)
+                        if (showUiFeedback) {
+                            transientState.update {
+                                it.copy(
+                                    syncStatusMessage = "Состояние партнёрши обновлено.",
+                                    syncStatusIsError = false,
+                                )
+                            }
+                        } else if (transientState.value.syncStatusIsError) {
+                            transientState.update {
+                                it.copy(syncStatusMessage = "", syncStatusIsError = false)
+                            }
+                        }
+                    }
+                    is SyncResult.Error -> {
+                        updateServerStatus(
+                            if (res.isServerOffline) ServerConnectionStatus.OFFLINE else ServerConnectionStatus.ONLINE
+                        )
+                        if (showUiFeedback) {
+                            transientState.update {
+                                it.copy(
+                                    syncStatusMessage = res.messageRu,
+                                    syncStatusIsError = true,
+                                )
+                            }
+                        }
+                    }
+                }
+            } finally {
+                transientState.update {
+                    it.copy(
+                        isSyncingServer = if (showUiFeedback) false else it.isSyncingServer,
+                        isAutoSyncing = false,
+                    )
                 }
             }
         }
@@ -837,6 +1128,7 @@ class LunaViewModel(
     }
 
     private suspend fun performGitHubCheck(prefs: UserPreferences, showFeedback: Boolean) {
+        if (transientState.value.isCheckingUpdates) return
         if (showFeedback) {
             transientState.update { it.copy(isCheckingUpdates = true, updateStatusMessage = "") }
         }
@@ -926,57 +1218,147 @@ class LunaViewModel(
     fun downloadAndInstallUpdate() {
         val prefs = uiState.value.preferences
         val assetUrl = prefs.availableAssetUrl
+        val releaseUrl = prefs.availableReleaseUrl
         val versionTag = prefs.availableVersionTag.ifBlank { "update" }
-        if (assetUrl.isBlank() || !com.example.data.remote.GitHubDomainPolicy.isAllowedHttpsUrl(assetUrl)) {
-            transientState.update { it.copy(updateStatusMessage = "Нет ссылки на APK для скачивания.") }
+        if (assetUrl.isBlank() || !GitHubDomainPolicy.isAllowedHttpsUrl(assetUrl)) {
+            if (releaseUrl.isNotBlank() && GitHubDomainPolicy.isAllowedHttpsUrl(releaseUrl)) {
+                try {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(releaseUrl))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    appContext.startActivity(intent)
+                } catch (_: ActivityNotFoundException) {
+                    transientState.update { it.copy(updateStatusMessage = "Не удалось открыть ссылку на обновление.") }
+                }
+            } else {
+                transientState.update { it.copy(updateStatusMessage = "Файл обновления пока недоступен.") }
+            }
             return
         }
         if (transientState.value.isDownloadingUpdate) return
         viewModelScope.launch {
-            transientState.update { it.copy(isDownloadingUpdate = true, updateDownloadProgress = 0, updateStatusMessage = "Скачивание обновления...") }
+            transientState.update {
+                it.copy(
+                    isDownloadingUpdate = true,
+                    updateDownloadProgress = 0,
+                    updateStatusMessage = "Скачивание обновления...",
+                )
+            }
             val updatesDir = File(appContext.cacheDir, "updates")
             val safeName = "luna-${versionTag.replace(Regex("[^A-Za-z0-9._-]"), "_")}.apk"
             val target = File(updatesDir, safeName)
+            var failureReason: String? = null
             try {
-                if (!updatesDir.exists()) updatesDir.mkdirs()
-                // remove old apks
-                updatesDir.listFiles()?.forEach { if (it.isFile && it.name.endsWith(".apk") && it.name != safeName) it.delete() }
-                val ok = ApkCacheManager.writeValidatedTempAndRename(updatesDir, safeName, prefs.availableAssetSize) { tmp ->
-                    val client = com.example.data.remote.PartnerSyncClient.defaultHttpClient()
-                    val req = okhttp3.Request.Builder()
-                        .url(assetUrl)
-                        .header("Accept", "application/octet-stream")
-                        .header("User-Agent", "LunaCycleApp/${BuildConfig.VERSION_NAME}")
-                        .build()
-                    client.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) throw java.io.IOException("HTTP ${resp.code}")
-                        val body = resp.body ?: throw java.io.IOException("empty body")
-                        val total = body.contentLength()
-                        tmp.outputStream().use { out ->
-                            val buf = ByteArray(8 * 1024)
-                            var readTotal = 0L
-                            var n: Int
-                            val src = body.byteStream()
-                            while (src.read(buf).also { n = it } != -1) {
-                                out.write(buf, 0, n)
-                                readTotal += n
-                                if (total > 0L) {
-                                    val pct = ((readTotal * 100) / total).toInt().coerceIn(0, 100)
-                                    transientState.update { it.copy(updateDownloadProgress = pct) }
-                                }
+                val ok = withContext(Dispatchers.IO) {
+                    if (!updatesDir.exists()) updatesDir.mkdirs()
+                    updatesDir.listFiles()?.forEach {
+                        if (it.isFile && it.name.endsWith(".apk") && it.name != safeName) it.delete()
+                    }
+                    ApkCacheManager.writeValidatedTempAndRename(updatesDir, safeName, prefs.availableAssetSize) { tmp ->
+                        val client = okhttp3.OkHttpClient.Builder()
+                            .followRedirects(false)
+                            .followSslRedirects(false)
+                            .connectTimeout(10, TimeUnit.SECONDS)
+                            .readTimeout(30, TimeUnit.SECONDS)
+                            .build()
+                        var currentUrl = assetUrl
+                        var downloaded = false
+                        var lastReportedPct = -1
+                        for (hop in 0..3) {
+                            if (!GitHubDomainPolicy.isAllowedHttpsUrl(currentUrl)) {
+                                failureReason = "Небезопасный адрес загрузки."
+                                throw IOException(failureReason)
                             }
-                            out.flush()
+                            val req = okhttp3.Request.Builder()
+                                .url(currentUrl)
+                                .header("Accept", "application/octet-stream")
+                                .header("User-Agent", "LunaCycleApp/${BuildConfig.VERSION_NAME}")
+                                .build()
+                            var nextRedirect: String? = null
+                            client.newCall(req).execute().use { resp ->
+                                if (resp.code in listOf(301, 302, 303, 307, 308)) {
+                                    val location = resp.header("Location").orEmpty()
+                                    if (hop == 3 || location.isBlank()) {
+                                        failureReason = "Слишком много перенаправлений при загрузке."
+                                        throw IOException(failureReason)
+                                    }
+                                    val resolved = URI(currentUrl).resolve(location).toString()
+                                    if (!GitHubDomainPolicy.isAllowedHttpsUrl(resolved)) {
+                                        failureReason = "Запрещённый адрес перенаправления."
+                                        throw IOException(failureReason)
+                                    }
+                                    nextRedirect = resolved
+                                    return@use
+                                }
+                                if (!resp.isSuccessful) {
+                                    failureReason = "Не удалось скачать файл обновления."
+                                    throw IOException("HTTP ${resp.code}")
+                                }
+                                val body = resp.body ?: run {
+                                    failureReason = "Пустой файл обновления."
+                                    throw IOException(failureReason)
+                                }
+                                val total = body.contentLength()
+                                if (total > ApkCacheManager.MAX_APK_SIZE_BYTES) {
+                                    failureReason = "Размер файла превышает допустимый лимит."
+                                    throw IOException(failureReason)
+                                }
+                                tmp.outputStream().use { out ->
+                                    val buf = ByteArray(8 * 1024)
+                                    var readTotal = 0L
+                                    var n: Int
+                                    val src = body.byteStream()
+                                    while (src.read(buf).also { n = it } != -1) {
+                                        readTotal += n
+                                        if (readTotal > ApkCacheManager.MAX_APK_SIZE_BYTES) {
+                                            failureReason = "Превышен максимальный размер файла."
+                                            throw IOException(failureReason)
+                                        }
+                                        out.write(buf, 0, n)
+                                        if (total > 0L) {
+                                            val pct = ((readTotal * 100) / total).toInt().coerceIn(0, 100)
+                                            if (pct != lastReportedPct) {
+                                                lastReportedPct = pct
+                                                transientState.update { it.copy(updateDownloadProgress = pct) }
+                                            }
+                                        }
+                                    }
+                                    out.flush()
+                                }
+                                downloaded = true
+                            }
+                            if (downloaded) break
+                            if (nextRedirect != null) currentUrl = nextRedirect
+                        }
+                        if (!downloaded) {
+                            failureReason = "Не удалось завершить загрузку обновления."
+                            throw IOException(failureReason)
                         }
                     }
                 }
                 if (!ok || !target.exists()) {
-                    transientState.update { it.copy(isDownloadingUpdate = false, updateStatusMessage = "Не удалось скачать APK. Попробуйте ещё раз.") }
+                    transientState.update {
+                        it.copy(
+                            isDownloadingUpdate = false,
+                            updateStatusMessage = failureReason ?: "Файл обновления повреждён. Попробуйте ещё раз.",
+                        )
+                    }
                     return@launch
                 }
-                transientState.update { it.copy(isDownloadingUpdate = false, updateDownloadProgress = 100, updateStatusMessage = "APK скачан, открываю установку...") }
+                transientState.update {
+                    it.copy(
+                        isDownloadingUpdate = false,
+                        updateDownloadProgress = 100,
+                        updateStatusMessage = "Обновление готово, открываю установку...",
+                    )
+                }
                 launchInstall(target)
-            } catch (e: Exception) {
-                transientState.update { it.copy(isDownloadingUpdate = false, updateStatusMessage = "Ошибка скачивания: ${e.message ?: \"неизвестно\"}") }
+            } catch (_: Exception) {
+                transientState.update {
+                    it.copy(
+                        isDownloadingUpdate = false,
+                        updateStatusMessage = failureReason ?: "Не удалось скачать обновление. Проверьте интернет.",
+                    )
+                }
             }
         }
     }
@@ -993,7 +1375,6 @@ class LunaViewModel(
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            // On Android O+ ensure unknown sources allowed for this app
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
                 val canInstall = appContext.packageManager.canRequestPackageInstalls()
                 if (!canInstall) {
@@ -1002,13 +1383,17 @@ class LunaViewModel(
                         Uri.parse("package:${appContext.packageName}")
                     ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     appContext.startActivity(settingsIntent)
-                    transientState.update { it.copy(updateStatusMessage = "Разрешите установку из этого источника, затем нажмите «Установить» ещё раз.") }
+                    transientState.update {
+                        it.copy(updateStatusMessage = "Разрешите установку из этого источника, затем нажмите «Установить» ещё раз.")
+                    }
                     return
                 }
             }
             appContext.startActivity(intent)
         } catch (e: Exception) {
-            transientState.update { it.copy(updateStatusMessage = "Не удалось открыть установщик: ${e.message ?: \"ошибка\"}") }
+            transientState.update {
+                it.copy(updateStatusMessage = "Не удалось открыть установщик: ${e.message ?: "ошибка"}")
+            }
         }
     }
 

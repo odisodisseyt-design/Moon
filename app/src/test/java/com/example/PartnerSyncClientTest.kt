@@ -105,13 +105,44 @@ class PartnerSyncClientTest {
         val unauthorized = fakeClient(401, """{"error":"unauthorized"}""")
         val unauthRes = unauthorized.fetchStatus("http://192.168.1.50:8080", "LUNA42", "bad")
         assertTrue(unauthRes is SyncResult.Error)
-        assertTrue((unauthRes as SyncResult.Error).messageRu.contains("токен", ignoreCase = true))
+        assertTrue((unauthRes as SyncResult.Error).messageRu.contains("доступ", ignoreCase = true))
+        assertFalse(unauthRes.isServerOffline)
+
+        val notFound = fakeClient(404, """{"error":"not_found"}""")
+        val notFoundRes = notFound.fetchStatus("http://192.168.1.50:8080", "LUNA42", "tok")
+        assertTrue(notFoundRes is SyncResult.Error)
+        assertFalse((notFoundRes as SyncResult.Error).isServerOffline)
+
+        val serverErr = fakeClient(500, """{"error":"internal"}""")
+        val serverErrRes = serverErr.fetchStatus("http://192.168.1.50:8080", "LUNA42", "tok")
+        assertTrue(serverErrRes is SyncResult.Error)
+        assertTrue((serverErrRes as SyncResult.Error).isServerOffline)
+
+        val ioFailClient = PartnerSyncClient(
+            httpClient = OkHttpClient.Builder()
+                .addInterceptor { throw java.io.IOException("timeout") }
+                .build()
+        )
+        val ioRes = ioFailClient.fetchStatus("http://192.168.1.50:8080", "LUNA42", "tok")
+        assertTrue(ioRes is SyncResult.Error)
+        assertTrue((ioRes as SyncResult.Error).isServerOffline)
+
+        val invalidPushRes = client.pushStatus(
+            "http://192.168.1.50:8080/api/",
+            "!",
+            "secret-owner-token",
+            PartnerStatusPayload(ownerName = "Аня"),
+        )
+        assertTrue(invalidPushRes is SyncResult.Error)
+        assertFalse((invalidPushRes as SyncResult.Error).isServerOffline)
 
         var capturedHeader = ""
-        val pushOk = fakeClient(200, """{"status":"ok"}""") { req ->
+        var capturedCacheControl = ""
+        val pushOk2 = fakeClient(200, """{"status":"ok"}""") { req ->
             capturedHeader = req.header("X-Pair-Token").orEmpty()
+            capturedCacheControl = req.header("Cache-Control").orEmpty()
         }
-        val pushRes = pushOk.pushStatus(
+        val pushRes = pushOk2.pushStatus(
             "http://192.168.1.50:8080/api/",
             "luna42",
             "secret-owner-token",
@@ -119,5 +150,6 @@ class PartnerSyncClientTest {
         )
         assertTrue(pushRes is SyncResult.Success)
         assertEquals("secret-owner-token", capturedHeader)
+        assertTrue(capturedCacheControl.contains("no-cache"))
     }
 }

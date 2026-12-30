@@ -1,9 +1,6 @@
 package com.example.ui.screens
 
 import android.Manifest
-import android.content.ActivityNotFoundException
-import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -61,12 +58,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.AlertDialog
 import com.example.BuildConfig
 import com.example.R
-import com.example.data.remote.GitHubDomainPolicy
 import com.example.domain.model.AppThemeMode
 import com.example.domain.model.CycleDate
 import com.example.domain.model.CycleSettings
+import com.example.domain.model.UserRole
 import com.example.domain.model.formatDaysCountRu
 import com.example.notifications.LunaNotificationHelper
 import com.example.ui.LunaUiState
@@ -85,6 +83,10 @@ fun SettingsScreen(
     onCheckUpdates: () -> Unit,
     onDismissUpdate: () -> Unit,
     onDownloadUpdate: () -> Unit,
+    isPartnerMode: Boolean = false,
+    onDisconnectPair: () -> Unit = {},
+    onSwitchRole: ((UserRole) -> Unit)? = null,
+    onTogglePartnerAlerts: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onBack)
@@ -92,6 +94,19 @@ fun SettingsScreen(
     val context = LocalContext.current
     val lunaColors = LocalLunaColors.current
     val prefs = uiState.preferences
+    val dateFormatter = remember { SimpleDateFormat("dd.MM.yyyy HH:mm", Locale("ru")) }
+
+    var hasNotifPermission by remember {
+        mutableStateOf(LunaNotificationHelper.hasNotificationPermission(context))
+    }
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotifPermission = granted
+        if (granted) onTogglePartnerAlerts(true)
+    }
+
+    var showRoleSwitchDialog by remember { mutableStateOf(false) }
 
     var cycleLengthDraft by remember(prefs.cycleSettings.cycleLength) {
         mutableIntStateOf(prefs.cycleSettings.cycleLength)
@@ -101,6 +116,40 @@ fun SettingsScreen(
     }
     var lastStartDraft by remember(prefs.cycleSettings.lastPeriodStartEpochDay) {
         mutableLongStateOf(prefs.cycleSettings.lastPeriodStartEpochDay)
+    }
+
+    if (showRoleSwitchDialog && onSwitchRole != null) {
+        val targetRole = if (isPartnerMode) UserRole.OWNER else UserRole.PARTNER
+        AlertDialog(
+            onDismissRequest = { showRoleSwitchDialog = false },
+            title = { Text("Сменить режим приложения?") },
+            text = {
+                Text(
+                    if (targetRole == UserRole.OWNER) {
+                        "Откроется полный интерфейс для ведения собственного цикла."
+                    } else {
+                        "Откроется упрощённый интерфейс партнёра без личного календаря и заметок цикла."
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showRoleSwitchDialog = false
+                        onSwitchRole(targetRole)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = lunaColors.brightPeriodPink),
+                    modifier = Modifier.testTag("settings_confirm_switch_role_button"),
+                ) {
+                    Text("Переключить")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRoleSwitchDialog = false }) {
+                    Text("Отмена")
+                }
+            },
+        )
     }
 
     Box(
@@ -137,90 +186,166 @@ fun SettingsScreen(
                 )
             }
 
-            // Параметры цикла
-            Card(
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+            if (isPartnerMode) {
+                // Только настройки партнёра: пара и уведомления о начале цикла
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.testTag("settings_partner_card"),
                 ) {
-                    Text(
-                        text = "Параметры цикла",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    StepperRow(
-                        title = "Длительность цикла",
-                        subtitle = "От 21 до 40 дней",
-                        valueText = formatDaysCountRu(cycleLengthDraft),
-                        onDecrement = {
-                            if (cycleLengthDraft > CycleSettings.MIN_CYCLE_LENGTH) {
-                                cycleLengthDraft--
-                                onUpdateCycleSettings(cycleLengthDraft, periodLengthDraft, lastStartDraft)
-                            }
-                        },
-                        onIncrement = {
-                            if (cycleLengthDraft < CycleSettings.MAX_CYCLE_LENGTH) {
-                                cycleLengthDraft++
-                                onUpdateCycleSettings(cycleLengthDraft, periodLengthDraft, lastStartDraft)
-                            }
-                        },
-                        minusTag = "settings_cycle_minus",
-                        plusTag = "settings_cycle_plus",
-                    )
-                    StepperRow(
-                        title = "Длительность месячных",
-                        subtitle = "От 2 до 10 дней",
-                        valueText = formatDaysCountRu(periodLengthDraft),
-                        onDecrement = {
-                            if (periodLengthDraft > CycleSettings.MIN_PERIOD_LENGTH) {
-                                periodLengthDraft--
-                                onUpdateCycleSettings(cycleLengthDraft, periodLengthDraft, lastStartDraft)
-                            }
-                        },
-                        onIncrement = {
-                            val maxP = minOf(CycleSettings.MAX_PERIOD_LENGTH, cycleLengthDraft - 7)
-                            if (periodLengthDraft < maxP) {
-                                periodLengthDraft++
-                                onUpdateCycleSettings(cycleLengthDraft, periodLengthDraft, lastStartDraft)
-                            }
-                        },
-                        minusTag = "settings_period_minus",
-                        plusTag = "settings_period_plus",
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text("Последнее начало", style = MaterialTheme.typography.titleMedium)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = {
-                                    lastStartDraft -= 1L
-                                    onUpdateCycleSettings(cycleLengthDraft, periodLengthDraft, lastStartDraft)
-                                },
-                                modifier = Modifier.testTag("settings_date_minus"),
+                        Text(
+                            text = "Пара и уведомления",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        if (prefs.pairCode.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = lunaColors.cycleCardBg,
+                                modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Icon(Icons.Rounded.Remove, contentDescription = "Раньше на день")
-                            }
-                            Text(
-                                text = CycleDate.fromEpochDay(lastStartDraft).formatShortRu(),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            IconButton(
-                                onClick = {
-                                    if (lastStartDraft < CycleDate.today().toEpochDay()) {
-                                        lastStartDraft += 1L
-                                        onUpdateCycleSettings(cycleLengthDraft, periodLengthDraft, lastStartDraft)
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = "Код пары",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Text(
+                                            text = prefs.pairCode,
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = lunaColors.cycleHeadingColor,
+                                        )
                                     }
-                                },
-                                modifier = Modifier.testTag("settings_date_plus"),
-                            ) {
-                                Icon(Icons.Rounded.Add, contentDescription = "Позже на день")
+                                    TextButton(
+                                        onClick = onDisconnectPair,
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("settings_partner_disconnect_button"),
+                                    ) {
+                                        Text("Отвязать", color = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "Пара пока не подключена — введите код на главном экране.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        SettingSwitchRow(
+                            title = "Уведомления о начале",
+                            subtitle = "Сообщать, когда девушка отметила начало месячных",
+                            checked = prefs.notifyPartnerAlerts,
+                            onCheckedChange = { enabled ->
+                                if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPermission) {
+                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    onTogglePartnerAlerts(enabled)
+                                }
+                            },
+                            testTag = "settings_partner_alerts_switch",
+                        )
+                    }
+                }
+            } else {
+                // Параметры цикла (только для режима девушки)
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.testTag("settings_cycle_card"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Text(
+                            text = "Параметры цикла",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        StepperRow(
+                            title = "Длительность цикла",
+                            subtitle = "От 21 до 40 дней",
+                            valueText = formatDaysCountRu(cycleLengthDraft),
+                            onDecrement = {
+                                if (cycleLengthDraft > CycleSettings.MIN_CYCLE_LENGTH) {
+                                    cycleLengthDraft--
+                                    onUpdateCycleSettings(cycleLengthDraft, periodLengthDraft, lastStartDraft)
+                                }
+                            },
+                            onIncrement = {
+                                if (cycleLengthDraft < CycleSettings.MAX_CYCLE_LENGTH) {
+                                    cycleLengthDraft++
+                                    onUpdateCycleSettings(cycleLengthDraft, periodLengthDraft, lastStartDraft)
+                                }
+                            },
+                            minusTag = "settings_cycle_minus",
+                            plusTag = "settings_cycle_plus",
+                        )
+                        StepperRow(
+                            title = "Длительность месячных",
+                            subtitle = "От 2 до 10 дней",
+                            valueText = formatDaysCountRu(periodLengthDraft),
+                            onDecrement = {
+                                if (periodLengthDraft > CycleSettings.MIN_PERIOD_LENGTH) {
+                                    periodLengthDraft--
+                                    onUpdateCycleSettings(cycleLengthDraft, periodLengthDraft, lastStartDraft)
+                                }
+                            },
+                            onIncrement = {
+                                val maxP = minOf(CycleSettings.MAX_PERIOD_LENGTH, cycleLengthDraft - 7)
+                                if (periodLengthDraft < maxP) {
+                                    periodLengthDraft++
+                                    onUpdateCycleSettings(cycleLengthDraft, periodLengthDraft, lastStartDraft)
+                                }
+                            },
+                            minusTag = "settings_period_minus",
+                            plusTag = "settings_period_plus",
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Последнее начало", style = MaterialTheme.typography.titleMedium)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = {
+                                        lastStartDraft -= 1L
+                                        onUpdateCycleSettings(cycleLengthDraft, periodLengthDraft, lastStartDraft)
+                                    },
+                                    modifier = Modifier.testTag("settings_date_minus"),
+                                ) {
+                                    Icon(Icons.Rounded.Remove, contentDescription = "Раньше на день")
+                                }
+                                Text(
+                                    text = CycleDate.fromEpochDay(lastStartDraft).formatShortRu(),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                IconButton(
+                                    onClick = {
+                                        if (lastStartDraft < CycleDate.today().toEpochDay()) {
+                                            lastStartDraft += 1L
+                                            onUpdateCycleSettings(cycleLengthDraft, periodLengthDraft, lastStartDraft)
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("settings_date_plus"),
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = "Позже на день")
+                                }
                             }
                         }
                     }
@@ -299,8 +424,7 @@ fun SettingsScreen(
                     )
 
                     val lastCheckedText = if (prefs.lastUpdateCheckWallMs > 0L) {
-                        val fmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale("ru"))
-                        "Последняя проверка: ${fmt.format(Date(prefs.lastUpdateCheckWallMs))}"
+                        "Последняя проверка: ${dateFormatter.format(Date(prefs.lastUpdateCheckWallMs))}"
                     } else {
                         "Проверка ещё не выполнялась"
                     }
@@ -343,16 +467,35 @@ fun SettingsScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
                                     Button(
                                         onClick = onDownloadUpdate,
                                         enabled = !uiState.transient.isDownloadingUpdate,
                                         colors = ButtonDefaults.buttonColors(containerColor = lunaColors.brightPeriodPink),
                                         modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("settings_download_update_button"),
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("settings_download_update_button"),
                                     ) {
-                                        Text(if (uiState.transient.isDownloadingUpdate) "Скачивание..." else "Установить обновление")
+                                        Text(
+                                            when {
+                                                uiState.transient.isDownloadingUpdate -> "Скачивание…"
+                                                prefs.availableAssetUrl.isNotBlank() -> "Установить"
+                                                else -> "Открыть релиз"
+                                            }
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = onDismissUpdate,
+                                        enabled = !uiState.transient.isDownloadingUpdate,
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("settings_dismiss_update_button"),
+                                    ) {
+                                        Text("Скрыть")
                                     }
                                 }
                             }
@@ -379,6 +522,40 @@ fun SettingsScreen(
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                         } else {
                             Text("Проверить обновления")
+                        }
+                    }
+                }
+            }
+
+            if (onSwitchRole != null) {
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "Режим приложения",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "Сейчас: ${if (isPartnerMode) UserRole.PARTNER.titleRu else UserRole.OWNER.titleRu}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(
+                            onClick = { showRoleSwitchDialog = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("settings_switch_role_button"),
+                        ) {
+                            Text(
+                                if (isPartnerMode) "Переключиться на режим девушки" else "Переключиться на режим партнёра"
+                            )
                         }
                     }
                 }
