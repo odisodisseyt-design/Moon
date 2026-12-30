@@ -23,6 +23,7 @@ import com.example.data.local.PartnerSnapshotEntity
 import com.example.data.local.UserPreferencesRepository
 import com.example.data.repository.CycleRepository
 import com.example.domain.model.FlowIntensity
+import com.example.domain.model.PainLevelHelper
 import com.example.domain.model.UserRole
 import com.example.ui.LunaUiState
 import com.example.ui.ServerConnectionStatus
@@ -230,6 +231,20 @@ class LunaRobolectricTest {
             assertEquals(1, merged.size)
             assertEquals(d1.toEpochDay(), merged.first().startEpochDay)
             assertEquals(d2.toEpochDay(), merged.first().endEpochDay)
+
+            // Шкала боли: сохранение и ограничение диапазона 0..10
+            repo.saveDayMoodAndSymptoms(today, listOf(MoodOption.TIRED), emptyList(), "Болит живот", painLevel = 8)
+            assertEquals(8, db.cycleDao().getDailyLog(today.toEpochDay())?.painLevel)
+            repo.saveDayMoodAndSymptoms(today, listOf(MoodOption.TIRED), emptyList(), "Сильно", painLevel = 15)
+            assertEquals(10, db.cycleDao().getDailyLog(today.toEpochDay())?.painLevel)
+            repo.saveDayMoodAndSymptoms(today, emptyList(), emptyList(), "", painLevel = -2)
+            assertEquals(0, db.cycleDao().getDailyLog(today.toEpochDay())?.painLevel)
+
+            assertEquals("Едва заметная", PainLevelHelper.labelRu(1))
+            assertEquals("Лёгкая", PainLevelHelper.labelRu(3))
+            assertEquals("Умеренная", PainLevelHelper.labelRu(6))
+            assertEquals("Сильная", PainLevelHelper.labelRu(7))
+            assertEquals("Очень сильная", PainLevelHelper.labelRu(10))
         } finally {
             db.close()
         }
@@ -305,6 +320,7 @@ class LunaRobolectricTest {
             moodCodesCsv = "tender",
             symptomCodesCsv = "needs_care",
             note = "Хочется чая",
+            painLevel = 7,
             lastPeriodAlertAtMillis = now,
             syncedAtMillis = now,
         )
@@ -335,6 +351,8 @@ class LunaRobolectricTest {
         composeTestRule.onNodeWithTag("partner_home_status_badge").assertIsDisplayed()
         composeTestRule.onNodeWithText("Онлайн").assertIsDisplayed()
         composeTestRule.onNodeWithTag("partner_home_period_alert").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("partner_home_pain_card").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("7 / 10").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("partner_home_care_tip_card").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("partner_home_mood_card").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("today_period_action_button").assertDoesNotExist()

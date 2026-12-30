@@ -16,7 +16,7 @@ class AppContainer(context: Context) {
 
     val database: LunaDatabase by lazy {
         Room.databaseBuilder(appContext, LunaDatabase::class.java, "luna_cycle.db")
-            .addMigrations(LunaDatabase.MIGRATION_1_2)
+            .addMigrations(LunaDatabase.MIGRATION_1_2, LunaDatabase.MIGRATION_2_3)
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
     }

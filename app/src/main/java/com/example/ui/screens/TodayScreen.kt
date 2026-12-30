@@ -68,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.domain.model.PainLevelHelper
 import com.example.domain.model.formatDaysCountRu
 import com.example.ui.LunaUiState
 import com.example.ui.ServerConnectionStatus
@@ -483,7 +484,7 @@ fun TodayScreen(
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
                     val hasEntries = todayLog != null &&
-                        (todayLog.moods.isNotEmpty() || todayLog.symptoms.isNotEmpty() || todayLog.note.isNotBlank())
+                        (todayLog.moods.isNotEmpty() || todayLog.symptoms.isNotEmpty() || todayLog.note.isNotBlank() || todayLog.painLevel > 0)
 
                     if (!hasEntries) {
                         SunBurstDecoration(
@@ -546,6 +547,17 @@ fun TodayScreen(
                                         colors = AssistChipDefaults.assistChipColors(
                                             containerColor = lunaColors.ovulationContainer,
                                             labelColor = lunaColors.onOvulationContainer,
+                                        ),
+                                    )
+                                }
+                                if ((todayLog?.painLevel ?: 0) > 0) {
+                                    val pain = todayLog?.painLevel ?: 0
+                                    AssistChip(
+                                        onClick = onOpenMoodLogger,
+                                        label = { Text("Боль: $pain/10 · ${PainLevelHelper.labelRu(pain)}") },
+                                        colors = AssistChipDefaults.assistChipColors(
+                                            containerColor = lunaColors.periodCardBg,
+                                            labelColor = lunaColors.brightPeriodPink,
                                         ),
                                     )
                                 }

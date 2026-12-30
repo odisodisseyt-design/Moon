@@ -234,7 +234,8 @@ fun CalendarScreen(
                         selectedLog.flowIntensity != FlowIntensity.NONE ||
                             selectedLog.waterGlasses > 0 ||
                             selectedLog.sleepHours > 0 ||
-                            selectedLog.basalTempCelsius != null
+                            selectedLog.basalTempCelsius != null ||
+                            selectedLog.painLevel > 0
                         )
 
                     if (selectedLog != null && (
@@ -252,6 +253,12 @@ fun CalendarScreen(
                                 AssistChip(
                                     onClick = { onEditSelectedDayLog(selectedDate) },
                                     label = { Text("Выделения: ${selectedLog.flowIntensity.titleRu}") },
+                                )
+                            }
+                            if (selectedLog.painLevel > 0) {
+                                AssistChip(
+                                    onClick = { onEditSelectedDayLog(selectedDate) },
+                                    label = { Text("Боль: ${selectedLog.painLevel}/10") },
                                 )
                             }
                             if (selectedLog.waterGlasses > 0) {

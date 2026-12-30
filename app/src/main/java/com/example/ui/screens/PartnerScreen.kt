@@ -447,6 +447,7 @@ fun PartnerScreen(
                         moods = if (prefs.shareMoodsWithPartner) todayLog?.moods.orEmpty() else emptyList(),
                         symptoms = if (prefs.shareMoodsWithPartner) todayLog?.symptoms.orEmpty() else emptyList(),
                         note = if (prefs.shareMoodsWithPartner) todayLog?.note.orEmpty() else "",
+                        painLevel = if (prefs.shareMoodsWithPartner) todayLog?.painLevel ?: 0 else 0,
                         hasPeriodStartAlert = uiState.summary.isPeriodActiveToday,
                         isPreview = true,
                     )
@@ -516,6 +517,7 @@ fun PartnerScreen(
                         moods = moods,
                         symptoms = symptoms,
                         note = snap.note,
+                        painLevel = snap.painLevel,
                         hasPeriodStartAlert = isRecentAlert,
                         isPreview = false,
                     )
@@ -551,6 +553,7 @@ private fun PartnerDashboardCard(
     moods: List<MoodOption>,
     symptoms: List<SymptomOption>,
     note: String,
+    painLevel: Int = 0,
     hasPeriodStartAlert: Boolean,
     isPreview: Boolean,
 ) {
@@ -603,6 +606,10 @@ private fun PartnerDashboardCard(
                         modifier = Modifier.padding(12.dp),
                     )
                 }
+            }
+
+            if (painLevel in 1..10) {
+                PartnerPainLevelCard(painLevel = painLevel)
             }
 
             if (cycleDay > 0) {

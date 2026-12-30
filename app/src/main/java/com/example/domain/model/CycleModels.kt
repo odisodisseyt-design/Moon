@@ -179,3 +179,26 @@ data class CycleAnalytics(
     val averageWaterGlasses: Float?,
     val averageSleepHours: Float?,
 )
+
+object PainLevelHelper {
+    const val MIN_PAIN = 1
+    const val MAX_PAIN = 10
+
+    fun normalize(value: Int): Int = value.coerceIn(0, MAX_PAIN)
+
+    fun labelRu(level: Int): String = when (normalize(level)) {
+        0 -> "Не указано"
+        1, 2 -> "Едва заметная"
+        3, 4 -> "Лёгкая"
+        5, 6 -> "Умеренная"
+        7, 8 -> "Сильная"
+        else -> "Очень сильная"
+    }
+
+    fun partnerCareAdviceRu(level: Int): String = when (normalize(level)) {
+        in 7..10 -> "Сильный дискомфорт — предложите тёплую грелку, чай, тишину и помощь с делами."
+        in 4..6 -> "Заметный дискомфорт — будьте мягче, спросите, чем можно облегчить вечер."
+        in 1..3 -> "Небольшой дискомфорт — просто будьте рядом и не забывайте о тепле."
+        else -> ""
+    }
+}

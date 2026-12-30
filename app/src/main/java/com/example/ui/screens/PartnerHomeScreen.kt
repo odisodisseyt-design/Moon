@@ -61,6 +61,7 @@ import com.example.R
 import com.example.data.local.PartnerSnapshotEntity
 import com.example.domain.model.CyclePhase
 import com.example.domain.model.MoodOption
+import com.example.domain.model.PainLevelHelper
 import com.example.domain.model.SymptomOption
 import com.example.domain.model.formatDaysCountRu
 import com.example.ui.LunaUiState
@@ -528,6 +529,14 @@ private fun PartnerHeroAndDetails(
             }
         }
 
+        // Шкала болевых ощущений (1–10)
+        if (snap.painLevel in 1..10) {
+            PartnerPainLevelCard(
+                painLevel = snap.painLevel,
+                modifier = Modifier.testTag("partner_home_pain_card"),
+            )
+        }
+
         // Совет заботы — главный полезный блок для партнёра
         Card(
             shape = RoundedCornerShape(24.dp),
@@ -634,6 +643,115 @@ private fun PartnerHeroAndDetails(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun PartnerPainLevelCard(
+    painLevel: Int,
+    modifier: Modifier = Modifier,
+) {
+    val lunaColors = LocalLunaColors.current
+    val safePain = PainLevelHelper.normalize(painLevel)
+    if (safePain <= 0) return
+
+    val severityColor = when (safePain) {
+        in 1..3 -> lunaColors.ovulationAccent
+        in 4..6 -> MaterialTheme.colorScheme.primary
+        in 7..8 -> lunaColors.brightPeriodPink
+        else -> MaterialTheme.colorScheme.error
+    }
+    val cardBg = if (safePain >= 7) lunaColors.periodCardBg else MaterialTheme.colorScheme.surface
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+
+    Card(
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = cardBg),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Болевые ощущения",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = PainLevelHelper.labelRu(safePain),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = severityColor,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Text(
+                    text = "$safePain / 10",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = severityColor,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                for (step in 1..10) {
+                    val active = step <= safePain
+                    val stepColor = when {
+                        !active -> trackColor
+                        step <= 3 -> lunaColors.ovulationAccent
+                        step <= 6 -> MaterialTheme.colorScheme.primary
+                        step <= 8 -> lunaColors.brightPeriodPink
+                        else -> MaterialTheme.colorScheme.error
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(stepColor),
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "1",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "5",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "10",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            val careTip = PainLevelHelper.partnerCareAdviceRu(safePain)
+            if (careTip.isNotBlank()) {
+                Text(
+                    text = careTip,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

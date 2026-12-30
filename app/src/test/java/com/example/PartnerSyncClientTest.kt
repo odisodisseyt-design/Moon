@@ -77,6 +77,7 @@ class PartnerSyncClientTest {
             moods = listOf("calm", "tender"),
             symptoms = listOf("needs_care"),
             note = "Хочется чая",
+            painLevel = 7,
             lastPeriodAlertAtMillis = 1700000000000L,
             updatedAtMillis = 1700000001000L,
         )
@@ -84,6 +85,11 @@ class PartnerSyncClientTest {
         val decoded = client.decodeStatusPayload(json)
         assertNotNull(decoded)
         assertEquals(original, decoded)
+        assertEquals(7, decoded?.painLevel)
+
+        val legacyDecoded = client.decodeStatusPayload("""{"ownerName":"Аня","cycleDay":1}""")
+        assertNotNull(legacyDecoded)
+        assertEquals(0, legacyDecoded?.painLevel)
         assertNull(client.decodeStatusPayload("not-json"))
     }
 

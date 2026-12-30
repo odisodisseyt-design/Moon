@@ -168,6 +168,7 @@ class LunaViewModel(
         val todayMoods: List<MoodOption>,
         val todaySymptoms: List<SymptomOption>,
         val todayNote: String,
+        val todayPainLevel: Int,
     )
 
     private val isAppInForeground = MutableStateFlow(true)
@@ -233,6 +234,7 @@ class LunaViewModel(
         todayMoods = todayLog?.moods.orEmpty(),
         todaySymptoms = todayLog?.symptoms.orEmpty(),
         todayNote = todayLog?.note.orEmpty(),
+        todayPainLevel = (todayLog?.painLevel ?: 0).coerceIn(0, 10),
     )
 
     @OptIn(FlowPreview::class)
@@ -468,6 +470,7 @@ class LunaViewModel(
         waterGlasses: Int = 0,
         sleepHours: Int = 0,
         basalTempCelsius: Float? = null,
+        painLevel: Int = 0,
     ) {
         viewModelScope.launch {
             val currentLog = uiState.value.logsByEpochDay[date.toEpochDay()]
@@ -485,6 +488,7 @@ class LunaViewModel(
                 waterGlasses = waterGlasses,
                 sleepHours = sleepHours,
                 basalTempCelsius = basalTempCelsius,
+                painLevel = painLevel,
             )
             transientState.update { it.copy(isDayLogSheetOpen = false) }
             pushOwnerStatusIfConfigured()
@@ -870,6 +874,7 @@ class LunaViewModel(
             note = if (prefs.shareMoodsWithPartner) todayLog?.note.orEmpty() else "",
             lastPeriodAlertAtMillis = periodAlertAtMillis,
             updatedAtMillis = System.currentTimeMillis(),
+            painLevel = if (prefs.shareMoodsWithPartner) (todayLog?.painLevel ?: 0).coerceIn(0, 10) else 0,
         )
         val fingerprint = buildOwnerFingerprint(
             prefs = prefs.copy(lastSentPeriodAlertAtMillis = periodAlertAtMillis),
@@ -1089,6 +1094,7 @@ class LunaViewModel(
                 note = payload.note,
                 lastPeriodAlertAtMillis = payload.lastPeriodAlertAtMillis,
                 syncedAtMillis = System.currentTimeMillis(),
+                painLevel = payload.painLevel.coerceIn(0, 10),
             )
         )
         if (fireAlert &&

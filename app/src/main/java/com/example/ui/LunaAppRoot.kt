@@ -205,8 +205,8 @@ fun LunaAppRoot(
             initialLog = targetLog,
             initialIsPeriodDay = isPeriodDay,
             onDismiss = viewModel::closeDayLogSheet,
-            onSave = { moods, symptoms, note, period, flow, water, sleep, temp ->
-                viewModel.saveDayLog(targetDate, moods, symptoms, note, period, flow, water, sleep, temp)
+            onSave = { moods, symptoms, note, period, flow, water, sleep, temp, pain ->
+                viewModel.saveDayLog(targetDate, moods, symptoms, note, period, flow, water, sleep, temp, pain)
             },
         )
     }

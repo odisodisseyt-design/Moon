@@ -30,6 +30,7 @@ data class DailyLogEntity(
     val waterGlasses: Int = 0,
     val sleepHours: Int = 0,
     val basalTempCelsius: Float? = null,
+    val painLevel: Int = 0,
     val updatedAtMillis: Long = System.currentTimeMillis(),
 )
 
@@ -49,6 +50,7 @@ data class PartnerSnapshotEntity(
     val note: String,
     val lastPeriodAlertAtMillis: Long,
     val syncedAtMillis: Long,
+    val painLevel: Int = 0,
 )
 
 @Dao
@@ -89,7 +91,7 @@ interface CycleDao {
 
 @Database(
     entities = [CyclePeriodEntity::class, DailyLogEntity::class, PartnerSnapshotEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class LunaDatabase : RoomDatabase() {
@@ -102,6 +104,13 @@ abstract class LunaDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE daily_logs ADD COLUMN waterGlasses INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE daily_logs ADD COLUMN sleepHours INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE daily_logs ADD COLUMN basalTempCelsius REAL")
+            }
+        }
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE daily_logs ADD COLUMN painLevel INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE partner_snapshots ADD COLUMN painLevel INTEGER NOT NULL DEFAULT 0")
             }
         }
     }

@@ -75,6 +75,7 @@ class CycleRepository(
                 waterGlasses = existingLog?.waterGlasses ?: 0,
                 sleepHours = existingLog?.sleepHours ?: 0,
                 basalTempCelsius = existingLog?.basalTempCelsius,
+                painLevel = existingLog?.painLevel ?: 0,
                 updatedAtMillis = System.currentTimeMillis(),
             )
         )
@@ -173,6 +174,7 @@ class CycleRepository(
                     waterGlasses = log?.waterGlasses ?: 0,
                     sleepHours = log?.sleepHours ?: 0,
                     basalTempCelsius = log?.basalTempCelsius,
+                    painLevel = log?.painLevel ?: 0,
                     updatedAtMillis = System.currentTimeMillis(),
                 )
             )
@@ -217,6 +219,7 @@ class CycleRepository(
         waterGlasses: Int = 0,
         sleepHours: Int = 0,
         basalTempCelsius: Float? = null,
+        painLevel: Int = 0,
     ) {
         val epoch = date.toEpochDay()
         val existing = dao.getDailyLog(epoch)
@@ -233,6 +236,7 @@ class CycleRepository(
                 waterGlasses = waterGlasses.coerceIn(0, 12),
                 sleepHours = sleepHours.coerceIn(0, 16),
                 basalTempCelsius = basalTempCelsius?.takeIf { it.isFinite() }?.coerceIn(35.0f, 39.5f),
+                painLevel = painLevel.coerceIn(0, 10),
                 updatedAtMillis = System.currentTimeMillis(),
             )
         )
@@ -286,6 +290,7 @@ class CycleRepository(
             waterGlasses = waterGlasses,
             sleepHours = sleepHours,
             basalTempCelsius = basalTempCelsius,
+            painLevel = painLevel.coerceIn(0, 10),
         )
     }
 }

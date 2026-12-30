@@ -56,6 +56,7 @@ data class PartnerStatusPayload(
     val note: String = "",
     val lastPeriodAlertAtMillis: Long = 0L,
     val updatedAtMillis: Long = 0L,
+    val painLevel: Int = 0,
 )
 
 @JsonClass(generateAdapter = true)

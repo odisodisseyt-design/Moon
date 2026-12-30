@@ -44,10 +44,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.TextButton
 import com.example.domain.calculator.DayLogSnapshot
 import com.example.domain.model.CycleDate
 import com.example.domain.model.FlowIntensity
 import com.example.domain.model.MoodOption
+import com.example.domain.model.PainLevelHelper
 import com.example.domain.model.SymptomOption
 import com.example.ui.theme.LocalLunaColors
 import java.util.Locale
@@ -69,6 +73,7 @@ fun DayLogBottomSheet(
         waterGlasses: Int,
         sleepHours: Int,
         basalTempCelsius: Float?,
+        painLevel: Int,
     ) -> Unit,
 ) {
     val lunaColors = LocalLunaColors.current
@@ -83,6 +88,7 @@ fun DayLogBottomSheet(
     }
     var selectedMoods by remember(targetDate) { mutableStateOf(initialLog?.moods?.toSet() ?: emptySet()) }
     var selectedSymptoms by remember(targetDate) { mutableStateOf(initialLog?.symptoms?.toSet() ?: emptySet()) }
+    var painLevel by remember(targetDate) { mutableIntStateOf(initialLog?.painLevel?.coerceIn(0, 10) ?: 0) }
     var waterGlasses by remember(targetDate) { mutableIntStateOf(initialLog?.waterGlasses ?: 0) }
     var sleepHours by remember(targetDate) { mutableIntStateOf(initialLog?.sleepHours ?: 0) }
     var basalTemp by remember(targetDate) { mutableStateOf(initialLog?.basalTempCelsius) }
@@ -202,6 +208,96 @@ fun DayLogBottomSheet(
                                 selectedLabelColor = lunaColors.onOvulationContainer,
                             ),
                             modifier = Modifier.testTag("symptom_chip_${symptom.code}"),
+                        )
+                    }
+                }
+            }
+
+            // Шкала болевых ощущений от 1 до 10 (передаётся партнёру)
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = if (painLevel >= 7) lunaColors.periodCardBg else MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("sheet_pain_scale_card"),
+            ) {
+                val activeColor = when {
+                    painLevel == 0 -> MaterialTheme.colorScheme.primary
+                    painLevel <= 3 -> lunaColors.ovulationAccent
+                    painLevel <= 6 -> MaterialTheme.colorScheme.primary
+                    else -> lunaColors.brightPeriodPink
+                }
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Болевые ощущения (1–10)",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = if (painLevel == 0) {
+                                    "Не указано · партнёр не увидит шкалу"
+                                } else {
+                                    "$painLevel / 10 · ${PainLevelHelper.labelRu(painLevel)}"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (painLevel > 0) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (painLevel > 0) activeColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("sheet_pain_value_text"),
+                            )
+                        }
+                        if (painLevel > 0) {
+                            TextButton(
+                                onClick = { painLevel = 0 },
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("sheet_pain_clear_button"),
+                            ) {
+                                Text("Сбросить")
+                            }
+                        }
+                    }
+
+                    Slider(
+                        value = painLevel.toFloat(),
+                        onValueChange = { painLevel = it.roundToInt().coerceIn(0, 10) },
+                        valueRange = 0f..10f,
+                        steps = 9,
+                        colors = SliderDefaults.colors(
+                            thumbColor = activeColor,
+                            activeTrackColor = activeColor,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("sheet_pain_slider"),
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "0 — нет",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "5 — умеренно",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "10 — максимум",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
@@ -383,6 +479,7 @@ fun DayLogBottomSheet(
                         waterGlasses,
                         sleepHours,
                         basalTemp,
+                        painLevel,
                     )
                 },
                 shape = RoundedCornerShape(24.dp),

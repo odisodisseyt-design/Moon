@@ -30,6 +30,7 @@ data class DayLogSnapshot(
     val waterGlasses: Int = 0,
     val sleepHours: Int = 0,
     val basalTempCelsius: Float? = null,
+    val painLevel: Int = 0,
 )
 
 object CycleCalculator {
@@ -197,6 +198,7 @@ object CycleCalculator {
                     log.waterGlasses > 0 ||
                     log.sleepHours > 0 ||
                     log.basalTempCelsius != null ||
+                    log.painLevel > 0 ||
                     log.flowIntensity != FlowIntensity.NONE
                 )
 
@@ -286,7 +288,7 @@ object CycleCalculator {
 
         for (log in logs) {
             if (log.moods.isNotEmpty() || log.symptoms.isNotEmpty() || log.note.isNotBlank() ||
-                log.waterGlasses > 0 || log.sleepHours > 0 || log.basalTempCelsius != null
+                log.waterGlasses > 0 || log.sleepHours > 0 || log.basalTempCelsius != null || log.painLevel > 0
             ) {
                 loggedDays++
             }

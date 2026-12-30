@@ -115,6 +115,7 @@ class CycleAndPartnerWorker(
                             note = payload.note,
                             lastPeriodAlertAtMillis = payload.lastPeriodAlertAtMillis,
                             syncedAtMillis = System.currentTimeMillis(),
+                            painLevel = payload.painLevel.coerceIn(0, 10),
                         )
                     )
                     if (prefs.notifyPartnerAlerts &&
@@ -237,6 +238,7 @@ class PushOwnerStatusWorker(
             note = if (prefs.shareMoodsWithPartner) todayLog?.note.orEmpty() else "",
             lastPeriodAlertAtMillis = prefs.lastSentPeriodAlertAtMillis,
             updatedAtMillis = System.currentTimeMillis(),
+            painLevel = if (prefs.shareMoodsWithPartner) (todayLog?.painLevel ?: 0).coerceIn(0, 10) else 0,
         )
         val url = prefs.serverBaseUrl.ifBlank { BuildConfig.DEFAULT_SERVER_URL }
         return when (val res = container.partnerSyncClient.pushStatus(url, prefs.pairCode, prefs.ownerPairToken, payload)) {
