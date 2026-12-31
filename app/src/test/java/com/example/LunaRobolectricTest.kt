@@ -15,6 +15,7 @@ import androidx.compose.ui.test.performClick
 import com.example.domain.model.MoodOption
 import com.example.ui.components.PetAccessory
 import com.example.ui.components.PetCareBottomSheet
+import com.example.ui.components.StartupGreetingOverlay
 import androidx.room.Room
 import com.example.data.local.CyclePeriodEntity
 import com.example.data.local.DailyLogEntity
@@ -568,5 +569,30 @@ class LunaRobolectricTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("holiday_garland_overlay").assertDoesNotExist()
         composeTestRule.onNodeWithTag("holiday_snow_overlay").assertDoesNotExist()
+    }
+
+    @Test
+    fun `startup greeting overlay displays inscription and finishes after load delay`() {
+        var finished = false
+
+        composeTestRule.setContent {
+            LunaTheme {
+                StartupGreetingOverlay(
+                    visible = true,
+                    isLoaded = true,
+                    isHolidaySeason = true,
+                    onFinished = { finished = true },
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("startup_greeting_overlay").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("startup_greeting_text").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Для самой красивой девочки").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("holiday_snow_overlay").assertIsDisplayed()
+
+        composeTestRule.mainClock.advanceTimeBy(2_000L)
+        composeTestRule.waitForIdle()
+        assertTrue(finished)
     }
 }

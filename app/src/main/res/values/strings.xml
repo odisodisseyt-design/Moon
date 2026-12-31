@@ -31,4 +31,6 @@
     <string name="onboarding_who_subtitle">Выберите свою роль — мы настроим удобный интерфейс без лишнего.</string>
     <string name="role_owner_subtitle">Отмечаю цикл, настроение и делюсь статусом</string>
     <string name="role_partner_subtitle">Вижу фазу, самочувствие и советы заботы</string>
+    <string name="startup_greeting">Для самой красивой девочки</string>
+    <string name="cd_startup_logo">Иконка приложения Луна</string>
 </resources>

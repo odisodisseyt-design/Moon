@@ -63,16 +63,17 @@ fun FallingSnowOverlay(
     val progress by animateLottieCompositionAsState(
         composition = composition,
         iterations = LottieConstants.IterateForever,
-        speed = 0.25f,
+        speed = 0.30f,
     )
 
     LottieAnimation(
         composition = composition,
         progress = { progress },
         contentScale = ContentScale.Crop,
+        enableMergePaths = true,
         modifier = modifier
             .fillMaxSize()
-            .graphicsLayer { alpha = if (isDark) 0.85f else 0.92f }
+            .graphicsLayer { alpha = if (isDark) 0.38f else 0.48f }
             .testTag("holiday_snow_overlay"),
     )
 }

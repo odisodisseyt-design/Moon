@@ -43,6 +43,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,6 +75,7 @@ import com.example.feedback.FeedbackViewModel
 import com.example.ui.components.FallingSnowOverlay
 import com.example.ui.components.PetAccessory
 import com.example.ui.components.PetCareBottomSheet
+import com.example.ui.components.StartupGreetingOverlay
 import com.example.ui.screens.AnalysisScreen
 import com.example.ui.screens.CalendarScreen
 import com.example.ui.screens.DayLogBottomSheet
@@ -159,34 +163,56 @@ fun LunaAppRoot(
         }
     }
 
-    if (!uiState.isLoaded) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background),
-        )
-        return
-    }
+    var splashFinished by rememberSaveable { mutableStateOf(false) }
 
-    if (!uiState.preferences.isOnboarded) {
-        Scaffold(
-            contentWindowInsets = WindowInsets.safeDrawing,
-        ) { innerPadding ->
-            OnboardingScreen(
-                onComplete = viewModel::completeOnboarding,
-                modifier = Modifier.padding(innerPadding),
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (uiState.isLoaded) {
+            when {
+                !uiState.preferences.isOnboarded -> {
+                    Scaffold(
+                        contentWindowInsets = WindowInsets.safeDrawing,
+                    ) { innerPadding ->
+                        OnboardingScreen(
+                            onComplete = viewModel::completeOnboarding,
+                            modifier = Modifier.padding(innerPadding),
+                        )
+                    }
+                }
+                uiState.preferences.userRole == UserRole.PARTNER -> {
+                    PartnerAppShell(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                    )
+                }
+                else -> {
+                    OwnerAppShell(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                    )
+                }
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background),
             )
         }
-        return
-    }
 
-    if (uiState.preferences.userRole == UserRole.PARTNER) {
-        PartnerAppShell(
-            uiState = uiState,
-            viewModel = viewModel,
+        StartupGreetingOverlay(
+            visible = !splashFinished,
+            isLoaded = uiState.isLoaded,
+            isHolidaySeason = uiState.isHolidaySeason,
+            onFinished = { splashFinished = true },
         )
-        return
     }
+}
+
+@Composable
+private fun OwnerAppShell(
+    uiState: LunaUiState,
+    viewModel: LunaViewModel,
+) {
 
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
