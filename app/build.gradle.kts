@@ -1,4 +1,4 @@
-﻿plugins {
+plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
@@ -22,6 +22,9 @@ android {
     buildConfigField("String", "GITHUB_CONTENT_BRANCH", "\"main\"")
     // Публичный сервер «Луны» (Tailscale Funnel на ПК автора). Пользователю не нужно вводить адрес.
     buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://jolly-mole-6573.a.tuna.free\"")
+    // Параметры модуля «Обратная связь» (PulseHub)
+    buildConfigField("String", "FEEDBACK_BASE_URL", "\"https://argo.tail7674fb.ts.net:8443\"")
+    buildConfigField("String", "FEEDBACK_APP_ID", "\"pulsehub\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -121,6 +124,7 @@ dependencies {
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.logging.interceptor)
+  implementation(libs.lottie.compose)
   implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
   // implementation(libs.play.services.location)

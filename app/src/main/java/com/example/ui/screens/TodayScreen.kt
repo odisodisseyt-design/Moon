@@ -72,8 +72,10 @@ import com.example.domain.model.PainLevelHelper
 import com.example.domain.model.formatDaysCountRu
 import com.example.ui.LunaUiState
 import com.example.ui.ServerConnectionStatus
+import com.example.ui.components.FallingSnowOverlay
 import com.example.ui.components.PetAccessory
 import com.example.ui.components.TodayPetCompanionWidget
+import com.example.ui.components.TopHolidayGarland
 import com.example.ui.theme.LocalLunaColors
 import kotlin.math.PI
 import kotlin.math.cos
@@ -156,6 +158,13 @@ fun TodayScreen(
             },
         contentAlignment = Alignment.TopCenter,
     ) {
+        if (uiState.isHolidaySeason) {
+            TopHolidayGarland(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth(),
+            )
+        }
         Column(
             modifier = Modifier
                 .widthIn(max = 600.dp)
@@ -783,6 +792,9 @@ fun TodayScreen(
                     }
                 }
             }
+        }
+        if (uiState.isHolidaySeason) {
+            FallingSnowOverlay(modifier = Modifier.fillMaxSize())
         }
     }
 }

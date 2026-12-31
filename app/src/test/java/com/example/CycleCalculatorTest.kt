@@ -153,4 +153,30 @@ class CycleCalculatorTest {
         assertEquals(5.0f, analytics.averageWaterGlasses ?: 0f, 0.01f)
         assertEquals(7.5f, analytics.averageSleepHours ?: 0f, 0.01f)
     }
+
+    @Test
+    fun `ended period stops showing menstruation phase and predicted tail days`() {
+        val start = CycleDate(2026, 12, 10)
+        val settings = CycleSettings(cycleLength = 28, periodLength = 5, lastPeriodStartEpochDay = start.toEpochDay())
+        // Девушка завершила месячные на 3-й день (10..12 дек.)
+        val shortConfirmed = listOf(PeriodInterval(start.toEpochDay(), start.plusDays(2).toEpochDay()))
+        val day4 = start.plusDays(3)
+
+        val summary = CycleCalculator.calculateSummary(settings, shortConfirmed, today = day4)
+        assertFalse(summary.isPeriodActiveToday)
+        assertEquals(CyclePhase.FOLLICULAR, summary.currentPhase)
+
+        val grid = CycleCalculator.buildMonthGrid(
+            year = 2026,
+            month = 12,
+            settings = settings,
+            confirmedIntervals = shortConfirmed,
+            logsByEpochDay = emptyMap(),
+            today = day4,
+        )
+        val dec13 = grid.first { it.date == day4 }
+        assertFalse(dec13.isConfirmedPeriod)
+        assertFalse(dec13.isPredictedPeriod)
+        assertEquals(CyclePhase.FOLLICULAR, dec13.phase)
+    }
 }

@@ -16,6 +16,7 @@ import com.example.data.local.PartnerSnapshotEntity
 import com.example.data.local.UserPreferences
 import com.example.data.remote.ApkCacheManager
 import com.example.data.remote.GitHubDomainPolicy
+import com.example.data.remote.GitHubReleaseChecker
 import com.example.data.remote.PartnerStatusPayload
 import com.example.data.remote.ReleaseCheckOutcome
 import com.example.data.remote.SyncResult
@@ -29,6 +30,7 @@ import com.example.domain.model.CycleAnalytics
 import com.example.domain.model.CycleDate
 import com.example.domain.model.CycleSummary
 import com.example.domain.model.FlowIntensity
+import com.example.domain.model.HolidaySeasonPolicy
 import com.example.domain.model.MoodOption
 import com.example.domain.model.SymptomOption
 import com.example.domain.model.UserRole
@@ -65,6 +67,7 @@ enum class ServerConnectionStatus {
 }
 
 data class TransientUiState(
+    val todayDate: CycleDate = CycleDate.today(),
     val calendarYear: Int = CycleDate.today().year,
     val calendarMonth: Int = CycleDate.today().month,
     val selectedCalendarDate: CycleDate = CycleDate.today(),
@@ -103,7 +106,11 @@ data class LunaUiState(
 ) {
     val hasAvailableUpdate: Boolean
         get() = preferences.availableVersionTag.isNotBlank() &&
-            preferences.availableVersionTag != preferences.dismissedReleaseTag
+            !preferences.availableVersionTag.equals(preferences.dismissedReleaseTag, ignoreCase = true) &&
+            GitHubReleaseChecker.isNewerVersionTag(preferences.availableVersionTag, BuildConfig.VERSION_NAME)
+
+    val isHolidaySeason: Boolean
+        get() = HolidaySeasonPolicy.isNewYearHoliday(transient.todayDate)
 }
 
 class LunaViewModel(
@@ -134,6 +141,7 @@ class LunaViewModel(
             settings = prefs.cycleSettings,
             confirmedIntervals = periods,
             logs = logs.values.toList(),
+            today = today,
         )
         LunaUiState(
             isLoaded = true,
@@ -203,8 +211,18 @@ class LunaViewModel(
     fun setAppInForeground(inForeground: Boolean) {
         val wasForeground = isAppInForeground.value
         isAppInForeground.value = inForeground
+        if (inForeground) {
+            refreshTodayDateIfNeeded()
+        }
         if (inForeground && !wasForeground) {
             viewModelScope.launch { triggerImmediateSync() }
+        }
+    }
+
+    private fun refreshTodayDateIfNeeded() {
+        val now = CycleDate.today()
+        if (transientState.value.todayDate != now) {
+            transientState.update { it.copy(todayDate = now) }
         }
     }
 
@@ -323,6 +341,7 @@ class LunaViewModel(
             var tick = 0
             while (true) {
                 if (isAppInForeground.value && !transientState.value.isSyncingServer) {
+                    refreshTodayDateIfNeeded()
                     val prefs = container.preferencesRepository.getSnapshot()
                     if (prefs.pairCode.isBlank()) {
                         if (tick % 2 == 0) probeServerStatus()
@@ -473,12 +492,7 @@ class LunaViewModel(
         painLevel: Int = 0,
     ) {
         viewModelScope.launch {
-            val currentLog = uiState.value.logsByEpochDay[date.toEpochDay()]
-            val wasPeriod = currentLog?.isPeriodDay == true ||
-                uiState.value.periods.any { date.toEpochDay() in it.startEpochDay..it.endEpochDay }
-            if (isPeriodDay != wasPeriod) {
-                container.cycleRepository.togglePeriodDay(date)
-            }
+            container.cycleRepository.setPeriodDay(date, isPeriodDay)
             container.cycleRepository.saveDayMoodAndSymptoms(
                 date = date,
                 moods = moods,
@@ -730,7 +744,7 @@ class LunaViewModel(
                     transientState.update {
                         it.copy(
                             isSyncingServer = false,
-                            serverStatus = ServerConnectionStatus.OFFLINE,
+                            serverStatus = if (res.isServerOffline) ServerConnectionStatus.OFFLINE else ServerConnectionStatus.ONLINE,
                             syncStatusMessage = res.messageRu,
                             syncStatusIsError = true,
                         )
@@ -755,8 +769,9 @@ class LunaViewModel(
                         serverBaseUrl = serverUrl,
                         pairCode = res.data.pairCode,
                         ownerPairToken = res.data.ownerToken,
-                        partnerPairToken = existing.partnerPairToken,
+                        partnerPairToken = "",
                     )
+                    container.cycleRepository.clearPartnerSnapshot()
                     container.preferencesRepository.updateLastSentPeriodAlertAt(0L)
                     updateServerStatus(ServerConnectionStatus.ONLINE)
                     pushOwnerStatusIfConfigured(overridePeriodAlertAtMillis = 0L)
@@ -769,7 +784,9 @@ class LunaViewModel(
                     }
                 }
                 is SyncResult.Error -> {
-                    updateServerStatus(ServerConnectionStatus.OFFLINE)
+                    updateServerStatus(
+                        if (res.isServerOffline) ServerConnectionStatus.OFFLINE else ServerConnectionStatus.ONLINE
+                    )
                     transientState.update {
                         it.copy(
                             isSyncingServer = false,
@@ -794,9 +811,12 @@ class LunaViewModel(
                     container.preferencesRepository.updateServerConnection(
                         serverBaseUrl = serverUrl,
                         pairCode = res.data.pairCode,
-                        ownerPairToken = existing.ownerPairToken,
+                        ownerPairToken = "",
                         partnerPairToken = res.data.partnerToken,
                     )
+                    if (res.data.pairCode != existing.pairCode) {
+                        container.cycleRepository.clearPartnerSnapshot()
+                    }
                     updateServerStatus(ServerConnectionStatus.ONLINE)
                     res.data.status?.let { payload ->
                         saveSyncedPartnerSnapshot(res.data.pairCode, payload, fireAlert = false)
@@ -810,6 +830,9 @@ class LunaViewModel(
                     }
                 }
                 is SyncResult.Error -> {
+                    updateServerStatus(
+                        if (res.isServerOffline) ServerConnectionStatus.OFFLINE else ServerConnectionStatus.ONLINE
+                    )
                     transientState.update {
                         it.copy(
                             isSyncingServer = false,
@@ -1138,85 +1161,97 @@ class LunaViewModel(
         if (showFeedback) {
             transientState.update { it.copy(isCheckingUpdates = true, updateStatusMessage = "") }
         }
-        val outcome = container.gitHubReleaseChecker.checkLatestRelease(
-            repo = BuildConfig.GITHUB_UPDATE_REPO,
-            currentVersion = BuildConfig.VERSION_NAME,
-            dismissedTag = if (showFeedback) "" else prefs.dismissedReleaseTag,
-            previousEtag = if (showFeedback) "" else prefs.updateEtag,
-        )
-        val nowElapsed = SystemClock.elapsedRealtime()
-        val nowWall = System.currentTimeMillis()
-        when (outcome) {
-            is ReleaseCheckOutcome.UpdateAvailable -> {
-                container.preferencesRepository.saveUpdateCheckResult(
-                    elapsedMs = nowElapsed,
-                    wallMs = nowWall,
-                    etag = outcome.etag,
-                    availableTag = outcome.tagName,
-                    releaseUrl = outcome.htmlUrl,
-                    assetUrl = outcome.apkAssetUrl,
-                    assetSize = outcome.apkSizeBytes,
-                    releaseNotes = outcome.releaseNotes,
-                )
-                if (showFeedback) {
-                    transientState.update {
-                        it.copy(
-                            isCheckingUpdates = false,
-                            updateStatusMessage = "Найдена новая версия ${outcome.tagName}.",
-                        )
+        try {
+            val outcome = container.gitHubReleaseChecker.checkLatestRelease(
+                repo = BuildConfig.GITHUB_UPDATE_REPO,
+                currentVersion = BuildConfig.VERSION_NAME,
+                dismissedTag = if (showFeedback) "" else prefs.dismissedReleaseTag,
+                previousEtag = if (showFeedback) "" else prefs.updateEtag,
+            )
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val nowWall = System.currentTimeMillis()
+            when (outcome) {
+                is ReleaseCheckOutcome.UpdateAvailable -> {
+                    container.preferencesRepository.saveUpdateCheckResult(
+                        elapsedMs = nowElapsed,
+                        wallMs = nowWall,
+                        etag = outcome.etag,
+                        availableTag = outcome.tagName,
+                        releaseUrl = outcome.htmlUrl,
+                        assetUrl = outcome.apkAssetUrl,
+                        assetSize = outcome.apkSizeBytes,
+                        releaseNotes = outcome.releaseNotes,
+                    )
+                    if (showFeedback) {
+                        transientState.update {
+                            it.copy(updateStatusMessage = "Найдена новая версия ${outcome.tagName}.")
+                        }
+                    }
+                }
+                is ReleaseCheckOutcome.UpToDate -> {
+                    container.preferencesRepository.saveUpdateCheckResult(
+                        elapsedMs = nowElapsed,
+                        wallMs = nowWall,
+                        etag = outcome.etag,
+                        availableTag = "",
+                        releaseUrl = "",
+                        assetUrl = "",
+                        assetSize = 0L,
+                        releaseNotes = "",
+                    )
+                    if (showFeedback) {
+                        transientState.update {
+                            it.copy(updateStatusMessage = "Установлена актуальная версия.")
+                        }
+                    }
+                }
+                is ReleaseCheckOutcome.NotModified -> {
+                    val stillNewer = prefs.availableVersionTag.isNotBlank() &&
+                        GitHubReleaseChecker.isNewerVersionTag(prefs.availableVersionTag, BuildConfig.VERSION_NAME)
+                    container.preferencesRepository.saveUpdateCheckResult(
+                        elapsedMs = nowElapsed,
+                        wallMs = nowWall,
+                        etag = prefs.updateEtag,
+                        availableTag = if (stillNewer) prefs.availableVersionTag else "",
+                        releaseUrl = if (stillNewer) prefs.availableReleaseUrl else "",
+                        assetUrl = if (stillNewer) prefs.availableAssetUrl else "",
+                        assetSize = if (stillNewer) prefs.availableAssetSize else 0L,
+                        releaseNotes = if (stillNewer) prefs.availableReleaseNotes else "",
+                    )
+                    if (showFeedback) {
+                        transientState.update {
+                            it.copy(updateStatusMessage = "Изменений нет.")
+                        }
+                    }
+                }
+                is ReleaseCheckOutcome.Dismissed -> {
+                    container.preferencesRepository.saveUpdateCheckResult(
+                        elapsedMs = nowElapsed,
+                        wallMs = nowWall,
+                        etag = outcome.etag,
+                        availableTag = "",
+                        releaseUrl = "",
+                        assetUrl = "",
+                        assetSize = 0L,
+                        releaseNotes = "",
+                    )
+                    if (showFeedback) {
+                        transientState.update {
+                            it.copy(updateStatusMessage = "Версия скрыта пользователем.")
+                        }
+                    }
+                }
+                is ReleaseCheckOutcome.InvalidOrError -> {
+                    if (showFeedback) {
+                        transientState.update {
+                            it.copy(updateStatusMessage = outcome.messageRu)
+                        }
                     }
                 }
             }
-            is ReleaseCheckOutcome.UpToDate -> {
-                container.preferencesRepository.saveUpdateCheckResult(
-                    elapsedMs = nowElapsed,
-                    wallMs = nowWall,
-                    etag = outcome.etag,
-                    availableTag = "",
-                    releaseUrl = "",
-                    assetUrl = "",
-                    assetSize = 0L,
-                    releaseNotes = "",
-                )
-                if (showFeedback) {
-                    transientState.update {
-                        it.copy(
-                            isCheckingUpdates = false,
-                            updateStatusMessage = "Установлена актуальная версия.",
-                        )
-                    }
-                }
-            }
-            is ReleaseCheckOutcome.NotModified -> {
-                container.preferencesRepository.saveUpdateCheckResult(
-                    elapsedMs = nowElapsed,
-                    wallMs = nowWall,
-                    etag = prefs.updateEtag,
-                    availableTag = prefs.availableVersionTag,
-                    releaseUrl = prefs.availableReleaseUrl,
-                    assetUrl = prefs.availableAssetUrl,
-                    assetSize = prefs.availableAssetSize,
-                    releaseNotes = prefs.availableReleaseNotes,
-                )
-                if (showFeedback) {
-                    transientState.update {
-                        it.copy(isCheckingUpdates = false, updateStatusMessage = "Изменений нет.")
-                    }
-                }
-            }
-            is ReleaseCheckOutcome.Dismissed -> {
-                if (showFeedback) {
-                    transientState.update {
-                        it.copy(isCheckingUpdates = false, updateStatusMessage = "Версия скрыта пользователем.")
-                    }
-                }
-            }
-            is ReleaseCheckOutcome.InvalidOrError -> {
-                if (showFeedback) {
-                    transientState.update {
-                        it.copy(isCheckingUpdates = false, updateStatusMessage = outcome.messageRu)
-                    }
-                }
+        } finally {
+            if (showFeedback) {
+                transientState.update { it.copy(isCheckingUpdates = false) }
             }
         }
     }
@@ -1252,6 +1287,20 @@ class LunaViewModel(
             val updatesDir = File(appContext.cacheDir, "updates")
             val safeName = "luna-${versionTag.replace(Regex("[^A-Za-z0-9._-]"), "_")}.apk"
             val target = File(updatesDir, safeName)
+            val alreadyCached = withContext(Dispatchers.IO) {
+                ApkCacheManager.validateApkFile(target, prefs.availableAssetSize)
+            }
+            if (alreadyCached) {
+                transientState.update {
+                    it.copy(
+                        isDownloadingUpdate = false,
+                        updateDownloadProgress = 100,
+                        updateStatusMessage = "Обновление готово, открываю установку...",
+                    )
+                }
+                launchInstall(target)
+                return@launch
+            }
             var failureReason: String? = null
             try {
                 val ok = withContext(Dispatchers.IO) {
@@ -1287,7 +1336,11 @@ class LunaViewModel(
                                         failureReason = "Слишком много перенаправлений при загрузке."
                                         throw IOException(failureReason)
                                     }
-                                    val resolved = URI(currentUrl).resolve(location).toString()
+                                    val resolved = try {
+                                        URI(currentUrl).resolve(location).toString()
+                                    } catch (_: Exception) {
+                                        ""
+                                    }
                                     if (!GitHubDomainPolicy.isAllowedHttpsUrl(resolved)) {
                                         failureReason = "Запрещённый адрес перенаправления."
                                         throw IOException(failureReason)

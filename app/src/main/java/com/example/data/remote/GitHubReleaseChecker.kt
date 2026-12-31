@@ -18,21 +18,21 @@ import java.util.concurrent.TimeUnit
 
 @JsonClass(generateAdapter = true)
 data class GitHubAssetDto(
-    val name: String = "",
-    @Json(name = "browser_download_url") val browserDownloadUrl: String = "",
-    val size: Long = 0L,
-    @Json(name = "content_type") val contentType: String = "",
+    val name: String? = null,
+    @Json(name = "browser_download_url") val browserDownloadUrl: String? = null,
+    val size: Long? = null,
+    @Json(name = "content_type") val contentType: String? = null,
 )
 
 @JsonClass(generateAdapter = true)
 data class GitHubReleaseDto(
-    @Json(name = "tag_name") val tagName: String = "",
-    val name: String = "",
-    val body: String = "",
-    val draft: Boolean = false,
-    val prerelease: Boolean = false,
-    @Json(name = "html_url") val htmlUrl: String = "",
-    val assets: List<GitHubAssetDto> = emptyList(),
+    @Json(name = "tag_name") val tagName: String? = null,
+    val name: String? = null,
+    val body: String? = null,
+    val draft: Boolean? = null,
+    val prerelease: Boolean? = null,
+    @Json(name = "html_url") val htmlUrl: String? = null,
+    val assets: List<GitHubAssetDto>? = null,
 )
 
 sealed class ReleaseCheckOutcome {
@@ -188,12 +188,13 @@ class GitHubReleaseChecker(
             null
         } ?: return ReleaseCheckOutcome.InvalidOrError("Повреждённый формат данных релиза.")
 
-        if (dto.draft || dto.prerelease) {
+        if (dto.draft == true || dto.prerelease == true) {
             return ReleaseCheckOutcome.UpToDate(etag)
         }
 
-        val cleanTag = dto.tagName.trim()
-        if (cleanTag.isBlank() || !GitHubDomainPolicy.isAllowedHttpsUrl(dto.htmlUrl)) {
+        val cleanTag = dto.tagName.orEmpty().trim()
+        val htmlUrl = dto.htmlUrl.orEmpty()
+        if (cleanTag.isBlank() || !GitHubDomainPolicy.isAllowedHttpsUrl(htmlUrl)) {
             return ReleaseCheckOutcome.InvalidOrError("Некорректная или небезопасная ссылка релиза.")
         }
 
@@ -205,18 +206,21 @@ class GitHubReleaseChecker(
             return ReleaseCheckOutcome.Dismissed(cleanTag, etag)
         }
 
-        val apkAsset = dto.assets.firstOrNull { asset ->
-            asset.name.endsWith(".apk", ignoreCase = true) &&
-                GitHubDomainPolicy.isAllowedHttpsUrl(asset.browserDownloadUrl) &&
-                asset.size in 1L..ApkCacheManager.MAX_APK_SIZE_BYTES
+        val apkAsset = dto.assets.orEmpty().firstOrNull { asset ->
+            val assetName = asset.name.orEmpty()
+            val assetUrl = asset.browserDownloadUrl.orEmpty()
+            val assetSize = asset.size ?: 0L
+            assetName.endsWith(".apk", ignoreCase = true) &&
+                GitHubDomainPolicy.isAllowedHttpsUrl(assetUrl) &&
+                assetSize in 1L..ApkCacheManager.MAX_APK_SIZE_BYTES
         }
 
         return ReleaseCheckOutcome.UpdateAvailable(
             tagName = cleanTag,
-            htmlUrl = dto.htmlUrl,
-            apkAssetUrl = apkAsset?.browserDownloadUrl ?: "",
+            htmlUrl = htmlUrl,
+            apkAssetUrl = apkAsset?.browserDownloadUrl.orEmpty(),
             apkSizeBytes = apkAsset?.size ?: 0L,
-            releaseNotes = dto.body.take(400),
+            releaseNotes = dto.body.orEmpty().take(400),
             etag = etag,
         )
     }
@@ -294,30 +298,33 @@ class GitHubReleaseChecker(
         }
     }
 
-    fun isNewerVersion(candidateTag: String, currentVersion: String): Boolean {
-        val a = parseVersionParts(candidateTag)
-        val b = parseVersionParts(currentVersion)
-        val maxLen = maxOf(a.size, b.size)
-        for (i in 0 until maxLen) {
-            val av = a.getOrElse(i) { 0 }
-            val bv = b.getOrElse(i) { 0 }
-            if (av != bv) return av > bv
-        }
-        return false
-    }
-
-    private fun parseVersionParts(raw: String): List<Int> {
-        return raw.trim()
-            .removePrefix("v")
-            .removePrefix("V")
-            .substringBefore("-")
-            .substringBefore("+")
-            .split(".")
-            .mapNotNull { it.toIntOrNull() }
-            .ifEmpty { listOf(0) }
-    }
+    fun isNewerVersion(candidateTag: String, currentVersion: String): Boolean =
+        isNewerVersionTag(candidateTag, currentVersion)
 
     companion object {
+        fun isNewerVersionTag(candidateTag: String, currentVersion: String): Boolean {
+            val a = parseVersionParts(candidateTag)
+            val b = parseVersionParts(currentVersion)
+            val maxLen = maxOf(a.size, b.size)
+            for (i in 0 until maxLen) {
+                val av = a.getOrElse(i) { 0 }
+                val bv = b.getOrElse(i) { 0 }
+                if (av != bv) return av > bv
+            }
+            return false
+        }
+
+        private fun parseVersionParts(raw: String): List<Int> {
+            return raw.trim()
+                .removePrefix("v")
+                .removePrefix("V")
+                .substringBefore("-")
+                .substringBefore("+")
+                .split(".")
+                .mapNotNull { it.toIntOrNull() }
+                .ifEmpty { listOf(0) }
+        }
+
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .followRedirects(false)
             .followSslRedirects(false)

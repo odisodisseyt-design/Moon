@@ -53,14 +53,25 @@ class CycleRepository(
         )
 
         val existing = dao.getPeriodsOnce()
-        val overlapping = existing.firstOrNull { todayEpoch in it.startEpochDay..it.endEpochDay }
-        if (overlapping == null) {
+        val endEpoch = todayEpoch + (safePeriodLen - 1)
+        val overlapping = existing.filter {
+            todayEpoch <= it.endEpochDay + 1L && endEpoch >= it.startEpochDay - 1L
+        }
+        if (overlapping.isEmpty()) {
             dao.insertPeriod(
                 CyclePeriodEntity(
                     startEpochDay = todayEpoch,
-                    endEpochDay = todayEpoch + (safePeriodLen - 1),
+                    endEpochDay = endEpoch,
                 )
             )
+        } else {
+            val alreadyCoversToday = overlapping.any { todayEpoch in it.startEpochDay..it.endEpochDay }
+            if (!alreadyCoversToday) {
+                val mergedStart = minOf(todayEpoch, overlapping.minOf { it.startEpochDay })
+                val mergedEnd = maxOf(endEpoch, overlapping.maxOf { it.endEpochDay })
+                overlapping.forEach { dao.deletePeriodById(it.id) }
+                dao.insertPeriod(CyclePeriodEntity(startEpochDay = mergedStart, endEpochDay = mergedEnd))
+            }
         }
 
         val existingLog = dao.getDailyLog(todayEpoch)
@@ -188,6 +199,75 @@ class CycleRepository(
         }
     }
 
+    suspend fun setPeriodDay(date: CycleDate, isPeriod: Boolean) {
+        val epoch = date.toEpochDay()
+        val existing = dao.getPeriodsOnce()
+        val matchingIntervals = existing.filter { epoch in it.startEpochDay..it.endEpochDay }
+        val log = dao.getDailyLog(epoch)
+
+        if (!isPeriod) {
+            matchingIntervals.forEach { matching ->
+                when {
+                    matching.startEpochDay == matching.endEpochDay -> dao.deletePeriodById(matching.id)
+                    epoch == matching.startEpochDay -> dao.insertPeriod(matching.copy(startEpochDay = epoch + 1))
+                    epoch == matching.endEpochDay -> dao.insertPeriod(matching.copy(endEpochDay = epoch - 1))
+                    else -> {
+                        dao.insertPeriod(matching.copy(endEpochDay = epoch - 1))
+                        dao.insertPeriod(CyclePeriodEntity(startEpochDay = epoch + 1, endEpochDay = matching.endEpochDay))
+                    }
+                }
+            }
+            if (log != null && log.isPeriodDay) {
+                dao.upsertDailyLog(
+                    log.copy(
+                        isPeriodDay = false,
+                        flowCode = FlowIntensity.NONE.code,
+                        updatedAtMillis = System.currentTimeMillis(),
+                    )
+                )
+            }
+        } else if (matchingIntervals.isEmpty() || log?.isPeriodDay != true) {
+            if (matchingIntervals.isEmpty()) {
+                val adjacentBefore = existing.firstOrNull { it.endEpochDay == epoch - 1 }
+                val adjacentAfter = existing.firstOrNull { it.startEpochDay == epoch + 1 }
+                when {
+                    adjacentBefore != null && adjacentAfter != null && adjacentBefore.id != adjacentAfter.id -> {
+                        dao.insertPeriod(adjacentBefore.copy(endEpochDay = adjacentAfter.endEpochDay))
+                        dao.deletePeriodById(adjacentAfter.id)
+                    }
+                    adjacentBefore != null -> dao.insertPeriod(adjacentBefore.copy(endEpochDay = epoch))
+                    adjacentAfter != null -> dao.insertPeriod(adjacentAfter.copy(startEpochDay = epoch))
+                    else -> dao.insertPeriod(CyclePeriodEntity(startEpochDay = epoch, endEpochDay = epoch))
+                }
+            }
+            dao.upsertDailyLog(
+                DailyLogEntity(
+                    epochDay = epoch,
+                    isPeriodDay = true,
+                    moodCodesCsv = log?.moodCodesCsv ?: "",
+                    symptomCodesCsv = log?.symptomCodesCsv ?: "",
+                    note = log?.note ?: "",
+                    flowCode = log?.flowCode?.takeIf { it != FlowIntensity.NONE.code } ?: FlowIntensity.MEDIUM.code,
+                    waterGlasses = log?.waterGlasses ?: 0,
+                    sleepHours = log?.sleepHours ?: 0,
+                    basalTempCelsius = log?.basalTempCelsius,
+                    painLevel = log?.painLevel ?: 0,
+                    updatedAtMillis = System.currentTimeMillis(),
+                )
+            )
+            val prefs = preferencesRepository.getSnapshot()
+            if (epoch > prefs.cycleSettings.lastPeriodStartEpochDay && matchingIntervals.isEmpty() &&
+                existing.none { it.endEpochDay == epoch - 1 }
+            ) {
+                preferencesRepository.updateCycleSettings(
+                    cycleLength = prefs.cycleSettings.cycleLength,
+                    periodLength = prefs.cycleSettings.periodLength,
+                    lastPeriodStartEpochDay = epoch,
+                )
+            }
+        }
+    }
+
     suspend fun markPeriodStartOnDate(startDate: CycleDate) {
         val prefs = preferencesRepository.getSnapshot()
         val startEpoch = startDate.toEpochDay()
@@ -197,10 +277,34 @@ class CycleRepository(
         )
         val endEpoch = startEpoch + (safePeriodLen - 1)
         val existing = dao.getPeriodsOnce()
-        val overlaps = existing.any { startEpoch <= it.endEpochDay && endEpoch >= it.startEpochDay }
-        if (!overlaps) {
-            dao.insertPeriod(CyclePeriodEntity(startEpochDay = startEpoch, endEpochDay = endEpoch))
+        val overlapping = existing.filter { startEpoch <= it.endEpochDay + 1L && endEpoch >= it.startEpochDay - 1L }
+        val alreadyContained = overlapping.any { startEpoch >= it.startEpochDay && endEpoch <= it.endEpochDay }
+        if (!alreadyContained) {
+            if (overlapping.isEmpty()) {
+                dao.insertPeriod(CyclePeriodEntity(startEpochDay = startEpoch, endEpochDay = endEpoch))
+            } else {
+                val mergedStart = minOf(startEpoch, overlapping.minOf { it.startEpochDay })
+                val mergedEnd = maxOf(endEpoch, overlapping.maxOf { it.endEpochDay })
+                overlapping.forEach { dao.deletePeriodById(it.id) }
+                dao.insertPeriod(CyclePeriodEntity(startEpochDay = mergedStart, endEpochDay = mergedEnd))
+            }
         }
+        val existingLog = dao.getDailyLog(startEpoch)
+        dao.upsertDailyLog(
+            DailyLogEntity(
+                epochDay = startEpoch,
+                isPeriodDay = true,
+                moodCodesCsv = existingLog?.moodCodesCsv ?: "",
+                symptomCodesCsv = existingLog?.symptomCodesCsv ?: "",
+                note = existingLog?.note ?: "",
+                flowCode = existingLog?.flowCode?.takeIf { it != FlowIntensity.NONE.code } ?: FlowIntensity.MEDIUM.code,
+                waterGlasses = existingLog?.waterGlasses ?: 0,
+                sleepHours = existingLog?.sleepHours ?: 0,
+                basalTempCelsius = existingLog?.basalTempCelsius,
+                painLevel = existingLog?.painLevel ?: 0,
+                updatedAtMillis = System.currentTimeMillis(),
+            )
+        )
         if (startEpoch >= prefs.cycleSettings.lastPeriodStartEpochDay) {
             preferencesRepository.updateCycleSettings(
                 cycleLength = prefs.cycleSettings.cycleLength,

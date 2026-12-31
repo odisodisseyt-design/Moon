@@ -66,6 +66,8 @@ import com.example.domain.model.SymptomOption
 import com.example.domain.model.formatDaysCountRu
 import com.example.ui.LunaUiState
 import com.example.ui.ServerConnectionStatus
+import com.example.ui.components.FallingSnowOverlay
+import com.example.ui.components.TopHolidayGarland
 import com.example.ui.theme.LocalLunaColors
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -130,6 +132,13 @@ fun PartnerHomeScreen(
             },
         contentAlignment = Alignment.TopCenter,
     ) {
+        if (uiState.isHolidaySeason) {
+            TopHolidayGarland(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth(),
+            )
+        }
         Column(
             modifier = Modifier
                 .widthIn(max = 600.dp)
@@ -358,6 +367,9 @@ fun PartnerHomeScreen(
                 )
             }
             Spacer(modifier = Modifier.height(16.dp))
+        }
+        if (uiState.isHolidaySeason) {
+            FallingSnowOverlay(modifier = Modifier.fillMaxSize())
         }
     }
 }

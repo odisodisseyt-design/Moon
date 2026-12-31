@@ -74,6 +74,29 @@ class GitHubReleaseAndApkTest {
         // Предрелизный суффикс не должен выглядеть новее основной версии
         assertFalse(checker.isNewerVersion("v1.2.0-beta.1", "1.2.0"))
         assertTrue(checker.isNewerVersion("v1.2.1", "1.2.0-beta.1"))
+
+        // GitHub API может вернуть null в body/name/content_type — не должно падать
+        val nullFieldsJson = """
+            {
+              "tag_name": "v1.4.0",
+              "name": null,
+              "body": null,
+              "draft": false,
+              "prerelease": false,
+              "html_url": "https://github.com/odisodisseyt-design/Moon/releases/tag/v1.4.0",
+              "assets": [
+                {
+                  "name": "luna-v1.4.0.apk",
+                  "browser_download_url": "https://objects.githubusercontent.com/files/luna-v1.4.0.apk",
+                  "size": 55555,
+                  "content_type": null
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsedNulls = checker.parseReleaseJson(nullFieldsJson, currentVersion = "1.0.7", dismissedTag = "")
+        assertTrue(parsedNulls is ReleaseCheckOutcome.UpdateAvailable)
+        assertEquals("", (parsedNulls as ReleaseCheckOutcome.UpdateAvailable).releaseNotes)
     }
 
     @Test

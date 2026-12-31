@@ -91,7 +91,8 @@ object CycleCalculator {
         val isPeriodActive = isPeriodByInterval || (latestConfirmedStart == null && isPeriodBySchedule)
 
         val currentPhase = when {
-            isPeriodActive || cycleDay <= safePeriodLength -> CyclePhase.MENSTRUATION
+            isPeriodActive -> CyclePhase.MENSTRUATION
+            latestConfirmedStart == null && cycleDay <= safePeriodLength -> CyclePhase.MENSTRUATION
             cycleDay in (ovulationDay - 1)..(ovulationDay + 1) -> CyclePhase.OVULATION
             cycleDay < ovulationDay -> CyclePhase.FOLLICULAR
             else -> CyclePhase.LUTEAL
@@ -163,6 +164,9 @@ object CycleCalculator {
         val totalCells = if (leadingEmptyDays + daysInMonth > 35) 42 else 35
 
         val anchorStartEpoch = summary.currentPeriodStartDate.toEpochDay()
+        val hasConfirmedForAnchorCycle = confirmedIntervals.any {
+            it.startEpochDay == anchorStartEpoch
+        }
         val result = ArrayList<CalendarDayInfo>(totalCells)
 
         for (index in 0 until totalCells) {
@@ -179,8 +183,12 @@ object CycleCalculator {
             val cycleOffset = ((diff % safeCycleLength) + safeCycleLength) % safeCycleLength
             val dayInCycle = cycleOffset.toInt() + 1
 
+            val isInAnchorCycle = epoch in anchorStartEpoch until (anchorStartEpoch + safeCycleLength)
             val isFutureOrCurrentCycle = epoch >= anchorStartEpoch
-            val isPredictedPeriod = !isConfirmed && isFutureOrCurrentCycle && dayInCycle in 1..safePeriodLength
+            val isPredictedPeriod = !isConfirmed &&
+                isFutureOrCurrentCycle &&
+                !(isInAnchorCycle && hasConfirmedForAnchorCycle) &&
+                dayInCycle in 1..safePeriodLength
             val isOvulation = dayInCycle == ovulationDay
             val isFertile = dayInCycle in fertileStart..fertileEnd
 

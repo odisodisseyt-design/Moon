@@ -31,12 +31,13 @@ class CycleAndPartnerWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
+        val today = CycleDate.today()
+        com.example.HolidayIconManager.syncLauncherIcon(applicationContext, today)
+
         val app = applicationContext as? LunaApplication ?: return Result.success()
         val container = app.container
         val prefs = container.preferencesRepository.getSnapshot()
         if (!prefs.isOnboarded) return Result.success()
-
-        val today = CycleDate.today()
 
         if (prefs.userRole == UserRole.OWNER) {
             val intervals = container.cycleRepository.periodsFlow.first()
@@ -185,15 +186,33 @@ class GitHubUpdateWorker(
             }
 
             is ReleaseCheckOutcome.NotModified -> {
+                val stillNewer = prefs.availableVersionTag.isNotBlank() &&
+                    com.example.data.remote.GitHubReleaseChecker.isNewerVersionTag(
+                        prefs.availableVersionTag,
+                        BuildConfig.VERSION_NAME,
+                    )
                 container.preferencesRepository.saveUpdateCheckResult(
                     elapsedMs = nowElapsed,
                     wallMs = nowWall,
                     etag = prefs.updateEtag,
-                    availableTag = prefs.availableVersionTag,
-                    releaseUrl = prefs.availableReleaseUrl,
-                    assetUrl = prefs.availableAssetUrl,
-                    assetSize = prefs.availableAssetSize,
-                    releaseNotes = prefs.availableReleaseNotes,
+                    availableTag = if (stillNewer) prefs.availableVersionTag else "",
+                    releaseUrl = if (stillNewer) prefs.availableReleaseUrl else "",
+                    assetUrl = if (stillNewer) prefs.availableAssetUrl else "",
+                    assetSize = if (stillNewer) prefs.availableAssetSize else 0L,
+                    releaseNotes = if (stillNewer) prefs.availableReleaseNotes else "",
+                )
+            }
+
+            is ReleaseCheckOutcome.Dismissed -> {
+                container.preferencesRepository.saveUpdateCheckResult(
+                    elapsedMs = nowElapsed,
+                    wallMs = nowWall,
+                    etag = outcome.etag,
+                    availableTag = "",
+                    releaseUrl = "",
+                    assetUrl = "",
+                    assetSize = 0L,
+                    releaseNotes = "",
                 )
             }
 

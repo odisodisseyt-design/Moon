@@ -22,9 +22,16 @@ import com.example.data.local.LunaDatabase
 import com.example.data.local.PartnerSnapshotEntity
 import com.example.data.local.UserPreferencesRepository
 import com.example.data.repository.CycleRepository
+import android.content.ComponentName
+import android.content.pm.PackageManager
 import com.example.domain.model.FlowIntensity
+import com.example.domain.model.HolidaySeasonPolicy
 import com.example.domain.model.PainLevelHelper
 import com.example.domain.model.UserRole
+import com.example.feedback.FeedbackPolicy
+import com.example.feedback.FeedbackScreenContent
+import com.example.feedback.FeedbackType
+import com.example.feedback.FeedbackUiState
 import com.example.ui.LunaUiState
 import com.example.ui.ServerConnectionStatus
 import com.example.ui.TransientUiState
@@ -245,6 +252,21 @@ class LunaRobolectricTest {
             assertEquals("Умеренная", PainLevelHelper.labelRu(6))
             assertEquals("Сильная", PainLevelHelper.labelRu(7))
             assertEquals("Очень сильная", PainLevelHelper.labelRu(10))
+
+            // Если в daily_logs осталась метка isPeriodDay=true без интервала в cycle_periods,
+            // снятие флага должно очистить запись, а не создать новый интервал.
+            val orphanDate = today.minusDays(20)
+            val beforeIntervalsCount = repo.periodsFlow.first().size
+            db.cycleDao().upsertDailyLog(
+                DailyLogEntity(
+                    epochDay = orphanDate.toEpochDay(),
+                    isPeriodDay = true,
+                    flowCode = FlowIntensity.LIGHT.code,
+                )
+            )
+            repo.setPeriodDay(orphanDate, isPeriod = false)
+            assertEquals(beforeIntervalsCount, repo.periodsFlow.first().size)
+            assertFalse(db.cycleDao().getDailyLog(orphanDate.toEpochDay())?.isPeriodDay ?: true)
         } finally {
             db.close()
         }
@@ -394,5 +416,157 @@ class LunaRobolectricTest {
         composeTestRule.onNodeWithTag("settings_partner_card").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("settings_switch_role_button").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("settings_powered_by_argo").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `settings screen shows feedback button and feedback screen respects maintenance policy`() {
+        var openedFeedback = false
+        val state = LunaUiState(
+            isLoaded = true,
+            preferences = UserPreferences(isOnboarded = true),
+        )
+
+        composeTestRule.setContent {
+            LunaTheme {
+                SettingsScreen(
+                    uiState = state,
+                    onBack = {},
+                    onUpdateCycleSettings = { _, _, _ -> },
+                    onUpdateThemeMode = {},
+                    onSetSilentUpdates = {},
+                    onCheckUpdates = {},
+                    onDismissUpdate = {},
+                    onDownloadUpdate = {},
+                    onOpenFeedback = { openedFeedback = true },
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_feedback_button").performScrollTo().performClick()
+        assertTrue(openedFeedback)
+    }
+
+    @Test
+    fun `feedback screen hides submit during maintenance and displays allowed chips`() {
+        val maintenanceState = FeedbackUiState(
+            isLoadingPolicy = false,
+            policy = FeedbackPolicy(
+                acceptingReports = false,
+                maintenanceMessage = "Плановые работы сервера",
+                allowedTypes = listOf(FeedbackType.BUG, FeedbackType.QUESTION),
+                maxMessageLength = 500,
+                cooldownMinutes = 10,
+            ),
+            selectedType = FeedbackType.BUG,
+        )
+
+        composeTestRule.setContent {
+            LunaTheme {
+                FeedbackScreenContent(
+                    uiState = maintenanceState,
+                    onBack = {},
+                    onRefreshPolicy = {},
+                    onTypeSelected = {},
+                    onMessageChanged = {},
+                    onSenderNameChanged = {},
+                    onSaveDraft = {},
+                    onSubmit = {},
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("feedback_maintenance_banner").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Плановые работы сервера").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("feedback_submit_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("feedback_type_chip_bug").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("feedback_type_chip_question").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("feedback_type_chip_feature").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("feedback_cooldown_hint").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("feedback_message_input").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("feedback_char_counter", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `holiday season policy activates Dec 20 through Jan 10 inclusive and deactivates on Jan 11`() {
+        assertFalse(HolidaySeasonPolicy.isNewYearHoliday(CycleDate(2026, 12, 19)))
+        assertTrue(HolidaySeasonPolicy.isNewYearHoliday(CycleDate(2026, 12, 20)))
+        assertTrue(HolidaySeasonPolicy.isNewYearHoliday(CycleDate(2026, 12, 31)))
+        assertTrue(HolidaySeasonPolicy.isNewYearHoliday(CycleDate(2027, 1, 1)))
+        assertTrue(HolidaySeasonPolicy.isNewYearHoliday(CycleDate(2027, 1, 10)))
+        assertFalse(HolidaySeasonPolicy.isNewYearHoliday(CycleDate(2027, 1, 11)))
+    }
+
+    @Test
+    fun `holiday icon manager toggles holiday and regular launcher aliases by date`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val pm = context.packageManager
+        val regular = ComponentName(context.packageName, HolidayIconManager.REGULAR_ALIAS_CLASS)
+        val holiday = ComponentName(context.packageName, HolidayIconManager.HOLIDAY_ALIAS_CLASS)
+
+        HolidayIconManager.syncLauncherIcon(context, CycleDate(2026, 12, 31))
+        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_ENABLED, pm.getComponentEnabledSetting(holiday))
+        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DISABLED, pm.getComponentEnabledSetting(regular))
+
+        HolidayIconManager.syncLauncherIcon(context, CycleDate(2027, 1, 11))
+        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_ENABLED, pm.getComponentEnabledSetting(regular))
+        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DISABLED, pm.getComponentEnabledSetting(holiday))
+    }
+
+    @Test
+    fun `today screen shows snow and garland during holiday`() {
+        val holidayDate = CycleDate(2026, 12, 31)
+        val settings = CycleSettings(28, 5, holidayDate.minusDays(10).toEpochDay())
+
+        val holidayOwnerState = LunaUiState(
+            isLoaded = true,
+            preferences = UserPreferences(isOnboarded = true, cycleSettings = settings),
+            summary = CycleCalculator.calculateSummary(settings, emptyList(), holidayDate),
+            transient = TransientUiState(todayDate = holidayDate),
+        )
+        assertTrue(holidayOwnerState.isHolidaySeason)
+
+        composeTestRule.setContent {
+            LunaTheme {
+                TodayScreen(
+                    uiState = holidayOwnerState,
+                    onOpenSettings = {},
+                    onOpenNotifications = {},
+                    onPeriodButtonClick = {},
+                    onConfirmPeriodAlert = {},
+                    onDismissPeriodAlert = {},
+                    onOpenMoodLogger = {},
+                    onOpenPartnerTab = {},
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("holiday_garland_overlay").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("holiday_snow_overlay").assertIsDisplayed()
+    }
+
+    @Test
+    fun `partner screen hides snow and garland after Jan 10`() {
+        val offSeasonDate = CycleDate(2027, 1, 11)
+        val offSeasonPartnerState = LunaUiState(
+            isLoaded = true,
+            preferences = UserPreferences(isOnboarded = true, userRole = UserRole.PARTNER),
+            transient = TransientUiState(todayDate = offSeasonDate),
+        )
+        assertFalse(offSeasonPartnerState.isHolidaySeason)
+
+        composeTestRule.setContent {
+            LunaTheme {
+                PartnerHomeScreen(
+                    uiState = offSeasonPartnerState,
+                    onJoinPair = {},
+                    onSyncNow = {},
+                    onOpenSettings = {},
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("holiday_garland_overlay").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("holiday_snow_overlay").assertDoesNotExist()
     }
 }

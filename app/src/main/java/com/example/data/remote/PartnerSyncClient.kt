@@ -255,7 +255,7 @@ class PartnerSyncClient(
         payload: PartnerStatusPayload,
     ): SyncResult<Unit> = withContext(Dispatchers.IO) {
         val cleanCode = pairCode.trim().uppercase()
-        if (!isValidServerUrl(rawBaseUrl) || !isValidPairCode(cleanCode)) {
+        if (!isValidServerUrl(rawBaseUrl) || !isValidPairCode(cleanCode) || token.isBlank()) {
             return@withContext SyncResult.Error(
                 "Пара не подключена.",
                 isServerOffline = false,
@@ -290,7 +290,7 @@ class PartnerSyncClient(
         token: String,
     ): SyncResult<PartnerStatusPayload> = withContext(Dispatchers.IO) {
         val cleanCode = pairCode.trim().uppercase()
-        if (!isValidServerUrl(rawBaseUrl) || !isValidPairCode(cleanCode)) {
+        if (!isValidServerUrl(rawBaseUrl) || !isValidPairCode(cleanCode) || token.isBlank()) {
             return@withContext SyncResult.Error(
                 "Введите корректный код пары.",
                 isServerOffline = false,

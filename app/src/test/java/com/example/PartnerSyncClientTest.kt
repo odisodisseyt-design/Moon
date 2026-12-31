@@ -157,5 +157,18 @@ class PartnerSyncClientTest {
         assertTrue(pushRes is SyncResult.Success)
         assertEquals("secret-owner-token", capturedHeader)
         assertTrue(capturedCacheControl.contains("no-cache"))
+
+        var hitNetwork = false
+        val guardedClient = fakeClient(200, """{"status":"ok"}""") { hitNetwork = true }
+        val emptyTokenPush = guardedClient.pushStatus(
+            "http://192.168.1.50:8080",
+            "LUNA42",
+            "   ",
+            PartnerStatusPayload(ownerName = "Аня"),
+        )
+        val emptyTokenFetch = guardedClient.fetchStatus("http://192.168.1.50:8080", "LUNA42", "")
+        assertFalse(hitNetwork)
+        assertTrue(emptyTokenPush is SyncResult.Error && !emptyTokenPush.isServerOffline)
+        assertTrue(emptyTokenFetch is SyncResult.Error && !emptyTokenFetch.isServerOffline)
     }
 }

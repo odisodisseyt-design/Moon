@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Feedback
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.Button
@@ -87,6 +88,7 @@ fun SettingsScreen(
     onDisconnectPair: () -> Unit = {},
     onSwitchRole: ((UserRole) -> Unit)? = null,
     onTogglePartnerAlerts: (Boolean) -> Unit = {},
+    onOpenFeedback: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onBack)
@@ -556,6 +558,45 @@ fun SettingsScreen(
                             Text(
                                 if (isPartnerMode) "Переключиться на режим девушки" else "Переключиться на режим партнёра"
                             )
+                        }
+                    }
+                }
+            }
+
+            if (onOpenFeedback != null) {
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.testTag("settings_feedback_card"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "Поддержка и идеи",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "Сообщите о баге, предложите новую функцию или задайте вопрос разработчикам.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(
+                            onClick = onOpenFeedback,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("settings_feedback_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Feedback,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.size(8.dp))
+                            Text("Обратная связь")
                         }
                     }
                 }

@@ -242,14 +242,19 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     suspend fun updateServerConnection(serverBaseUrl: String, pairCode: String, ownerPairToken: String, partnerPairToken: String) {
+        val cleanCode = pairCode.trim().uppercase()
         context.lunaDataStore.edit { prefs ->
+            val previousCode = (prefs[Keys.PAIR_CODE] ?: "").trim().uppercase()
             prefs[Keys.SERVER_BASE_URL] = serverBaseUrl.trim().trimEnd('/')
-            prefs[Keys.PAIR_CODE] = pairCode.trim().uppercase()
+            prefs[Keys.PAIR_CODE] = cleanCode
             prefs[Keys.OWNER_PAIR_TOKEN] = ownerPairToken.trim()
             prefs[Keys.PARTNER_PAIR_TOKEN] = partnerPairToken.trim()
             val legacy = ownerPairToken.trim().ifBlank { partnerPairToken.trim() }
             if (legacy.isBlank()) prefs.remove(Keys.PAIR_TOKEN) else prefs[Keys.PAIR_TOKEN] = legacy
-            if (pairCode.isBlank()) prefs[Keys.LAST_PARTNER_SYNC_AT] = 0L
+            if (cleanCode.isBlank() || cleanCode != previousCode) {
+                prefs[Keys.LAST_HANDLED_PARTNER_ALERT_AT] = 0L
+                prefs[Keys.LAST_PARTNER_SYNC_AT] = 0L
+            }
         }
     }
 

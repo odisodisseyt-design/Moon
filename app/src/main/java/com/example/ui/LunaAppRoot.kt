@@ -48,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -56,13 +57,19 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.example.domain.model.UserRole
+import com.example.BuildConfig
 import com.example.R
+import com.example.domain.model.UserRole
+import com.example.feedback.FeedbackConfig
+import com.example.feedback.FeedbackScreen
+import com.example.feedback.FeedbackViewModel
+import com.example.ui.components.FallingSnowOverlay
 import com.example.ui.components.PetAccessory
 import com.example.ui.components.PetCareBottomSheet
 import com.example.ui.screens.AnalysisScreen
@@ -83,11 +90,13 @@ object LunaRoutes {
     const val ANALYSIS = "analysis"
     const val SETTINGS = "settings"
     const val NOTIFICATIONS = "notifications"
+    const val FEEDBACK = "feedback"
 }
 
 object PartnerRoutes {
     const val HOME = "partner_home"
     const val SETTINGS = "partner_settings"
+    const val FEEDBACK = "partner_feedback"
 }
 
 private data class NavTabItem(
@@ -258,87 +267,102 @@ fun LunaAppRoot(
                     )
                 }
 
-                NavHost(
-                    navController = navController,
-                    startDestination = LunaRoutes.TODAY,
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                ) {
-                    composable(LunaRoutes.TODAY) {
-                        TodayScreen(
-                            uiState = uiState,
-                            onOpenSettings = { navController.navigate(LunaRoutes.SETTINGS) },
-                            onOpenNotifications = { navController.navigate(LunaRoutes.NOTIFICATIONS) },
-                            onPeriodButtonClick = viewModel::onPeriodMainButtonClicked,
-                            onConfirmPeriodAlert = viewModel::confirmPeriodStarted,
-                            onDismissPeriodAlert = viewModel::dismissPeriodStartPrompt,
-                            onOpenMoodLogger = { viewModel.openDayLogSheet() },
-                            onOpenPartnerTab = { navigateToTab(LunaRoutes.PARTNER) },
-                            onOpenPetCare = viewModel::openPetCareSheet,
-                            onAdjustWater = viewModel::adjustTodayWater,
-                        )
-                    }
-                    composable(LunaRoutes.CALENDAR) {
-                        CalendarScreen(
-                            uiState = uiState,
-                            onSelectDate = viewModel::selectCalendarDay,
-                            onChangeMonth = viewModel::changeCalendarMonth,
-                            onJumpToday = viewModel::jumpCalendarToToday,
-                            onTogglePeriodOnSelected = viewModel::togglePeriodOnSelectedDay,
-                            onMarkPeriodStartOnSelected = viewModel::markPeriodStartOnSelectedDay,
-                            onEditSelectedDayLog = { date -> viewModel.openDayLogSheet(date) },
-                        )
-                    }
-                    composable(LunaRoutes.PARTNER) {
-                        LaunchedEffect(Unit) {
-                            viewModel.onPartnerScreenVisible()
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = LunaRoutes.TODAY,
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        composable(LunaRoutes.TODAY) {
+                            TodayScreen(
+                                uiState = uiState,
+                                onOpenSettings = { navController.navigate(LunaRoutes.SETTINGS) },
+                                onOpenNotifications = { navController.navigate(LunaRoutes.NOTIFICATIONS) },
+                                onPeriodButtonClick = viewModel::onPeriodMainButtonClicked,
+                                onConfirmPeriodAlert = viewModel::confirmPeriodStarted,
+                                onDismissPeriodAlert = viewModel::dismissPeriodStartPrompt,
+                                onOpenMoodLogger = { viewModel.openDayLogSheet() },
+                                onOpenPartnerTab = { navigateToTab(LunaRoutes.PARTNER) },
+                                onOpenPetCare = viewModel::openPetCareSheet,
+                                onAdjustWater = viewModel::adjustTodayWater,
+                            )
                         }
-                        PartnerScreen(
-                            uiState = uiState,
-                            onCreatePair = viewModel::createPairOnServer,
-                            onJoinPair = viewModel::joinPairOnServer,
-                            onSyncNow = viewModel::syncPartnerManually,
-                            onDisconnectPair = viewModel::disconnectPair,
-                            onSaveOwnerName = viewModel::saveOwnerName,
-                            onUpdateSharing = viewModel::updatePartnerSharingSettings,
-                            onSwitchRole = viewModel::updateUserRole,
-                            onTogglePreview = viewModel::togglePartnerPreviewInOwnerMode,
-                        )
+                        composable(LunaRoutes.CALENDAR) {
+                            CalendarScreen(
+                                uiState = uiState,
+                                onSelectDate = viewModel::selectCalendarDay,
+                                onChangeMonth = viewModel::changeCalendarMonth,
+                                onJumpToday = viewModel::jumpCalendarToToday,
+                                onTogglePeriodOnSelected = viewModel::togglePeriodOnSelectedDay,
+                                onMarkPeriodStartOnSelected = viewModel::markPeriodStartOnSelectedDay,
+                                onEditSelectedDayLog = { date -> viewModel.openDayLogSheet(date) },
+                            )
+                        }
+                        composable(LunaRoutes.PARTNER) {
+                            LaunchedEffect(Unit) {
+                                viewModel.onPartnerScreenVisible()
+                            }
+                            PartnerScreen(
+                                uiState = uiState,
+                                onCreatePair = viewModel::createPairOnServer,
+                                onJoinPair = viewModel::joinPairOnServer,
+                                onSyncNow = viewModel::syncPartnerManually,
+                                onDisconnectPair = viewModel::disconnectPair,
+                                onSaveOwnerName = viewModel::saveOwnerName,
+                                onUpdateSharing = viewModel::updatePartnerSharingSettings,
+                                onSwitchRole = viewModel::updateUserRole,
+                                onTogglePreview = viewModel::togglePartnerPreviewInOwnerMode,
+                            )
+                        }
+                        composable(LunaRoutes.ANALYSIS) {
+                            AnalysisScreen(
+                                uiState = uiState,
+                                onBuildReport = viewModel::buildShareableCycleReport,
+                            )
+                        }
+                        composable(LunaRoutes.SETTINGS) {
+                            SettingsScreen(
+                                uiState = uiState,
+                                onBack = {
+                                    if (navController.previousBackStackEntry != null) {
+                                        navController.popBackStack()
+                                    }
+                                },
+                                onUpdateCycleSettings = viewModel::updateCycleSettings,
+                                onUpdateThemeMode = viewModel::updateThemeMode,
+                                onSetSilentUpdates = viewModel::setSilentUpdatesEnabled,
+                                onCheckUpdates = viewModel::checkUpdatesManually,
+                                onDismissUpdate = viewModel::dismissAvailableUpdate,
+                                onDownloadUpdate = viewModel::downloadAndInstallUpdate,
+                                isPartnerMode = false,
+                                onSwitchRole = viewModel::updateUserRole,
+                                onOpenFeedback = { navController.navigate(LunaRoutes.FEEDBACK) },
+                            )
+                        }
+                        composable(LunaRoutes.NOTIFICATIONS) {
+                            NotificationsScreen(
+                                uiState = uiState,
+                                onBack = {
+                                    if (navController.previousBackStackEntry != null) {
+                                        navController.popBackStack()
+                                    }
+                                },
+                                onUpdateNotifications = viewModel::updateNotificationSettings,
+                                onSendTestNotification = viewModel::sendTestNotification,
+                            )
+                        }
+                        composable(LunaRoutes.FEEDBACK) {
+                            FeedbackRouteHost(
+                                onBack = {
+                                    if (navController.previousBackStackEntry != null) {
+                                        navController.popBackStack()
+                                    }
+                                },
+                            )
+                        }
                     }
-                    composable(LunaRoutes.ANALYSIS) {
-                        AnalysisScreen(
-                            uiState = uiState,
-                            onBuildReport = viewModel::buildShareableCycleReport,
-                        )
-                    }
-                    composable(LunaRoutes.SETTINGS) {
-                        SettingsScreen(
-                            uiState = uiState,
-                            onBack = {
-                                if (navController.previousBackStackEntry != null) {
-                                    navController.popBackStack()
-                                }
-                            },
-                            onUpdateCycleSettings = viewModel::updateCycleSettings,
-                            onUpdateThemeMode = viewModel::updateThemeMode,
-                            onSetSilentUpdates = viewModel::setSilentUpdatesEnabled,
-                            onCheckUpdates = viewModel::checkUpdatesManually,
-                            onDismissUpdate = viewModel::dismissAvailableUpdate,
-                            onDownloadUpdate = viewModel::downloadAndInstallUpdate,
-                            isPartnerMode = false,
-                            onSwitchRole = viewModel::updateUserRole,
-                        )
-                    }
-                    composable(LunaRoutes.NOTIFICATIONS) {
-                        NotificationsScreen(
-                            uiState = uiState,
-                            onBack = {
-                                if (navController.previousBackStackEntry != null) {
-                                    navController.popBackStack()
-                                }
-                            },
-                            onUpdateNotifications = viewModel::updateNotificationSettings,
-                            onSendTestNotification = viewModel::sendTestNotification,
-                        )
+                    if (uiState.isHolidaySeason && isTopLevelRoute && currentRoute != LunaRoutes.TODAY) {
+                        FallingSnowOverlay(modifier = Modifier.fillMaxSize())
                     }
                 }
             }
@@ -400,10 +424,41 @@ private fun PartnerAppShell(
                     onDisconnectPair = viewModel::disconnectPair,
                     onSwitchRole = viewModel::updateUserRole,
                     onTogglePartnerAlerts = viewModel::updatePartnerAlertsEnabled,
+                    onOpenFeedback = { navController.navigate(PartnerRoutes.FEEDBACK) },
+                )
+            }
+            composable(PartnerRoutes.FEEDBACK) {
+                FeedbackRouteHost(
+                    onBack = {
+                        if (navController.previousBackStackEntry != null) {
+                            navController.popBackStack()
+                        }
+                    },
                 )
             }
         }
     }
+}
+
+@Composable
+private fun FeedbackRouteHost(
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val feedbackViewModel: FeedbackViewModel = viewModel(
+        factory = FeedbackViewModel.Factory(
+            context = context,
+            config = FeedbackConfig(
+                baseUrl = BuildConfig.FEEDBACK_BASE_URL,
+                appId = BuildConfig.FEEDBACK_APP_ID,
+                appVersion = BuildConfig.VERSION_NAME,
+            ),
+        )
+    )
+    FeedbackScreen(
+        viewModel = feedbackViewModel,
+        onBack = onBack,
+    )
 }
 
 @Composable
