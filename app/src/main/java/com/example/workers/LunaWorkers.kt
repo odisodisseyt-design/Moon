@@ -40,6 +40,9 @@ class CycleAndPartnerWorker(
         if (!prefs.isOnboarded) return Result.success()
 
         if (prefs.userRole == UserRole.OWNER) {
+            if (prefs.cycleSettings.trackingMode.predictionsSuppressed) {
+                return Result.success()
+            }
             val intervals = container.cycleRepository.periodsFlow.first()
             val summary = CycleCalculator.calculateSummary(prefs.cycleSettings, intervals, today)
 
@@ -65,6 +68,7 @@ class CycleAndPartnerWorker(
 
                 prefs.notifyOnPeriodDay &&
                     summary.daysUntilNextPeriod == 0 &&
+                    summary.lateDays == 0 &&
                     !summary.isPeriodActiveToday -> {
                     val key = "day0:${today.toIsoKey()}"
                     if (prefs.lastCycleNotificationKey != key) {

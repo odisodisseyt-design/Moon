@@ -45,9 +45,74 @@ enum class FlowIntensity(val code: String, val titleRu: String) {
 }
 
 enum class ConceptionChance(val headerRu: String) {
-    LOW("Низкая · Вероятность забеременеть"),
-    MEDIUM("Средняя · Вероятность забеременеть"),
-    HIGH("Высокая · Вероятность забеременеть"),
+    LOW("Низкая · Оценка вероятности"),
+    MEDIUM("Средняя · Фертильное окно"),
+    HIGH("Высокая · Пик окна (оценка)"),
+    NOT_APPLICABLE("Календарный прогноз отключён"),
+}
+
+enum class PredictionConfidence(val titleRu: String) {
+    HIGH("Высокая"),
+    MEDIUM("Средняя"),
+    LOW("Низкая"),
+    NOT_APPLICABLE("Неприменимо"),
+}
+
+enum class CycleTrackingMode(
+    val code: String,
+    val titleRu: String,
+    val shortTitleRu: String,
+    val descriptionRu: String,
+    val limitationRu: String,
+    val predictionsSuppressed: Boolean,
+) {
+    NATURAL(
+        code = "natural",
+        titleRu = "Обычный цикл",
+        shortTitleRu = "Обычный",
+        descriptionRu = "Расчёт по индивидуальной истории последних циклов с учётом вариативности и диапазона неопределённости.",
+        limitationRu = "Календарный прогноз не подтверждает овуляцию и не является надёжным методом контрацепции.",
+        predictionsSuppressed = false,
+    ),
+    PREGNANCY(
+        code = "pregnancy",
+        titleRu = "Беременность",
+        shortTitleRu = "Беременность",
+        descriptionRu = "Режим наблюдения за самочувствием во время беременности.",
+        limitationRu = "Прогноз менструации, овуляции и фертильного окна отключён. По всем вопросам обращайтесь к врачу.",
+        predictionsSuppressed = true,
+    ),
+    POSTPARTUM(
+        code = "postpartum",
+        titleRu = "Послеродовой период",
+        shortTitleRu = "После родов",
+        descriptionRu = "Период восстановления организма после родов — цикл может возвращаться постепенно и нерегулярно.",
+        limitationRu = "Овуляция может произойти до первой менструации, поэтому календарные прогнозы отключены.",
+        predictionsSuppressed = true,
+    ),
+    BREASTFEEDING(
+        code = "breastfeeding",
+        titleRu = "Грудное вскармливание",
+        shortTitleRu = "ГВ",
+        descriptionRu = "Во время лактации пролактин может задерживать или делать цикл нерегулярным.",
+        limitationRu = "Грудное вскармливание не гарантирует отсутствие овуляции. Календарные прогнозы отключены.",
+        predictionsSuppressed = true,
+    ),
+    HORMONAL_CONTRACEPTION(
+        code = "hormonal_contraception",
+        titleRu = "Гормональная контрацепция",
+        shortTitleRu = "Контрацепция",
+        descriptionRu = "На фоне приёма гормональных средств кровотечения могут быть кровотечениями отмены, а овуляция обычно подавлена.",
+        limitationRu = "Календарный расчёт овуляции и фертильного окна неприменим. Следуйте инструкции и рекомендациям врача.",
+        predictionsSuppressed = true,
+    );
+
+    companion object {
+        fun fromCode(code: String?): CycleTrackingMode {
+            val normalized = code?.trim()?.lowercase()
+            return entries.firstOrNull { it.code == normalized } ?: NATURAL
+        }
+    }
 }
 
 enum class AppThemeMode(val titleRu: String) {
@@ -87,7 +152,14 @@ enum class SymptomOption(val code: String, val titleRu: String) {
     CRAVINGS("cravings", "Хочется сладкого"),
     BLOATING("bloating", "Тяжесть и отёчность"),
     SKIN("skin", "Чувствительная кожа"),
-    SENSITIVE("sensitive", "Чувствительность");
+    SENSITIVE("sensitive", "Чувствительность"),
+    BREAST_TENDERNESS("breast_tenderness", "Чувствительность груди"),
+    APPETITE("appetite", "Повышенный аппетит"),
+    LIBIDO_HIGH("libido_high", "Высокое либидо"),
+    DISCHARGE("discharge", "Заметные выделения"),
+    FATIGUE("fatigue", "Упадок сил"),
+    EXERCISE("exercise", "Тренировка"),
+    SPOT_BLEEDING("spot_bleeding", "Мазня вне цикла");
 
     companion object {
         fun fromCode(code: String): SymptomOption? = entries.firstOrNull { it.code == code }
@@ -98,6 +170,7 @@ data class CycleSettings(
     val cycleLength: Int = DEFAULT_CYCLE_LENGTH,
     val periodLength: Int = DEFAULT_PERIOD_LENGTH,
     val lastPeriodStartEpochDay: Long = CycleDate.today().minusDays(22).toEpochDay(),
+    val trackingMode: CycleTrackingMode = CycleTrackingMode.NATURAL,
 ) {
     companion object {
         const val MIN_CYCLE_LENGTH = 21
@@ -126,6 +199,26 @@ data class CycleSummary(
     val isPeriodActiveToday: Boolean,
     val currentPeriodDayNumber: Int,
     val currentPeriodStartDate: CycleDate,
+    val lateDays: Int = 0,
+    val trackingMode: CycleTrackingMode = CycleTrackingMode.NATURAL,
+    val nextPeriodEarliestDate: CycleDate = nextPeriodDate,
+    val nextPeriodLatestDate: CycleDate = nextPeriodDate,
+    val periodUncertaintyDays: Int = 0,
+    val ovulationEarliestDayInCycle: Int = ovulationDayInCycle,
+    val ovulationLatestDayInCycle: Int = ovulationDayInCycle,
+    val fertileEarliestDayInCycle: Int = fertileStartDayInCycle,
+    val fertileLatestDayInCycle: Int = fertileEndDayInCycle,
+    val confidence: PredictionConfidence = PredictionConfidence.LOW,
+    val confidenceReasonRu: String = "",
+    val analyzedCyclesCount: Int = 0,
+    val minObservedCycleLength: Int? = null,
+    val maxObservedCycleLength: Int? = null,
+    val cycleVariationDays: Int? = null,
+    val isIrregular: Boolean = false,
+    val hasTrendShift: Boolean = false,
+    val trendDescriptionRu: String = "",
+    val isOvulationPredictionAvailable: Boolean = !trackingMode.predictionsSuppressed,
+    val limitationNoteRu: String = trackingMode.limitationRu,
 )
 
 data class CalendarDayInfo(
@@ -158,10 +251,10 @@ data class CycleForecastEntry(
 )
 
 enum class CycleRegularity(val titleRu: String, val descriptionRu: String) {
-    INSUFFICIENT("Недостаточно данных", "Запишите минимум 2 цикла для оценки регулярности"),
-    REGULAR("Регулярный цикл", "Разброс длительности в пределах нормы (до 4 дней)"),
-    MODERATE("Небольшие колебания", "Колебания длительности от 5 до 7 дней"),
-    IRREGULAR("Заметная вариативность", "Разброс более 7 дней — полезно следить за сном и стрессом"),
+    INSUFFICIENT("Недостаточно данных", "Запишите минимум 3 полных цикла для точной оценки регулярности"),
+    REGULAR("Регулярный цикл", "Разброс длительности в пределах нормы FIGO 2018 (до 7 дней, цикл 24–38 дн.)"),
+    MODERATE("Небольшие колебания", "Колебания длительности от 8 до 9 дней — возможен небольшой сдвиг дат"),
+    IRREGULAR("Нерегулярный цикл", "Разброс от 10 дней или длина вне нормы 21–38 дней — точность календаря снижена"),
 }
 
 data class CycleAnalytics(
@@ -178,6 +271,16 @@ data class CycleAnalytics(
     val totalLoggedDays: Int,
     val averageWaterGlasses: Float?,
     val averageSleepHours: Float?,
+    val trackingMode: CycleTrackingMode = CycleTrackingMode.NATURAL,
+    val weightedCycleLength: Int = averageCycleLength,
+    val analyzedCyclesCount: Int = 0,
+    val cycleVariationDays: Int? = null,
+    val confidence: PredictionConfidence = PredictionConfidence.LOW,
+    val confidenceReasonRu: String = "",
+    val hasTrendShift: Boolean = false,
+    val trendDescriptionRu: String = "",
+    val isOvulationPredictionAvailable: Boolean = !trackingMode.predictionsSuppressed,
+    val limitationNoteRu: String = trackingMode.limitationRu,
 )
 
 object PainLevelHelper {

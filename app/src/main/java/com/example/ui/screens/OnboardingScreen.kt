@@ -30,6 +30,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CalendarToday
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.Button
@@ -40,6 +42,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -47,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,18 +59,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import android.app.DatePickerDialog
 import com.example.R
 import com.example.domain.calculator.CycleCalculator
+import com.example.domain.calculator.PeriodInterval
 import com.example.domain.model.CycleDate
 import com.example.domain.model.CycleSettings
 import com.example.domain.model.UserRole
 import com.example.domain.model.formatDaysCountRu
 import com.example.ui.theme.LocalLunaColors
+
+private data class PastCycleDraft(
+    val id: Long,
+    val startEpochDay: Long,
+    val periodLengthDays: Int,
+)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -80,7 +93,17 @@ fun OnboardingScreen(
         initialPairCode: String,
     ) -> Unit,
     modifier: Modifier = Modifier,
+    onCompleteWithHistory: ((
+        role: UserRole,
+        cycleLength: Int,
+        periodLength: Int,
+        lastStartEpoch: Long,
+        ownerName: String,
+        initialPairCode: String,
+        pastPeriods: List<PeriodInterval>,
+    ) -> Unit)? = null,
 ) {
+    val context = LocalContext.current
     val lunaColors = LocalLunaColors.current
     val today = remember { CycleDate.today() }
 
@@ -90,12 +113,46 @@ fun OnboardingScreen(
     var cycleLength by remember { mutableIntStateOf(CycleSettings.DEFAULT_CYCLE_LENGTH) }
     var periodLength by remember { mutableIntStateOf(CycleSettings.DEFAULT_PERIOD_LENGTH) }
     var lastStartEpochDay by remember { mutableLongStateOf(today.minusDays(22).toEpochDay()) }
+    var nextDraftId by remember { mutableLongStateOf(1L) }
+    val pastCycles = remember { mutableStateListOf<PastCycleDraft>() }
 
-    val previewSummary = remember(cycleLength, periodLength, lastStartEpochDay) {
+    val combinedIntervals = remember(pastCycles.toList(), lastStartEpochDay, periodLength) {
+        val current = PeriodInterval(
+            startEpochDay = lastStartEpochDay,
+            endEpochDay = lastStartEpochDay + (periodLength.coerceIn(2, 10) - 1),
+        )
+        val past = pastCycles.map { draft ->
+            PeriodInterval(
+                startEpochDay = draft.startEpochDay,
+                endEpochDay = draft.startEpochDay + (draft.periodLengthDays.coerceIn(2, 10) - 1),
+            )
+        }
+        (past + current).distinctBy { it.startEpochDay }.sortedBy { it.startEpochDay }
+    }
+
+    val previewSummary = remember(cycleLength, periodLength, lastStartEpochDay, combinedIntervals) {
         CycleCalculator.calculateSummary(
             settings = CycleSettings(cycleLength, periodLength, lastStartEpochDay),
+            confirmedIntervals = combinedIntervals,
             today = today,
         )
+    }
+
+    fun showDatePickerFor(initialEpoch: Long, maxEpoch: Long, onPicked: (Long) -> Unit) {
+        val safeInitialEpoch = minOf(initialEpoch, maxEpoch)
+        val initial = CycleDate.fromEpochDay(safeInitialEpoch)
+        val dialog = DatePickerDialog(
+            context,
+            { _, year, monthZeroBased, dayOfMonth ->
+                val picked = CycleDate(year, monthZeroBased + 1, dayOfMonth).toEpochDay()
+                onPicked(minOf(picked, maxEpoch))
+            },
+            initial.year,
+            initial.month - 1,
+            initial.day,
+        )
+        dialog.datePicker.maxDate = maxEpoch * 86_400_000L + 43_200_000L
+        dialog.show()
     }
 
     BackHandler(enabled = selectedRole != null) {
@@ -255,7 +312,13 @@ fun OnboardingScreen(
                                     subtitle = "Обычно от 21 до 35 дней",
                                     valueText = formatDaysCountRu(cycleLength),
                                     onDecrement = {
-                                        if (cycleLength > CycleSettings.MIN_CYCLE_LENGTH) cycleLength--
+                                        if (cycleLength > CycleSettings.MIN_CYCLE_LENGTH) {
+                                            cycleLength--
+                                            val maxAllowedPeriod = minOf(CycleSettings.MAX_PERIOD_LENGTH, cycleLength - 7)
+                                            if (periodLength > maxAllowedPeriod) {
+                                                periodLength = maxAllowedPeriod
+                                            }
+                                        }
                                     },
                                     onIncrement = {
                                         if (cycleLength < CycleSettings.MAX_CYCLE_LENGTH) cycleLength++
@@ -336,27 +399,216 @@ fun OnboardingScreen(
                             }
                         }
 
+                        // Необязательный ввод прошлых циклов для мгновенного индивидуального анализа
+                        Card(
+                            shape = RoundedCornerShape(24.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            modifier = Modifier.testTag("onboarding_past_cycles_card"),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = "Прошлые циклы (по желанию)",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = "Укажите 1–6 прошлых дат начала — с последней датой «Луна» сразу рассчитает индивидуальную длину, разброс и достоверность.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+
+                                val hasInvalidPastCycleSpacing = remember(pastCycles.toList(), lastStartEpochDay) {
+                                    if (pastCycles.isEmpty()) {
+                                        false
+                                    } else {
+                                        val sortedStarts = (pastCycles.map { it.startEpochDay } + lastStartEpochDay).sorted()
+                                        val hasLatePast = pastCycles.any { it.startEpochDay > lastStartEpochDay - 15L }
+                                        val hasTooClose = sortedStarts.zipWithNext().any { (a, b) -> b - a < 15L }
+                                        hasLatePast || hasTooClose
+                                    }
+                                }
+                                if (hasInvalidPastCycleSpacing) {
+                                    Text(
+                                        text = "Проверьте даты: интервал между началами циклов должен быть минимум 15 дней, и прошлые циклы должны быть раньше последнего начала.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.testTag("onboarding_past_cycle_warning"),
+                                    )
+                                }
+
+                                pastCycles.forEachIndexed { idx, draft ->
+                                    val draftDate = CycleDate.fromEpochDay(draft.startEpochDay)
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = lunaColors.cycleCardBg,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("onboarding_past_cycle_item_$idx"),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .clickable {
+                                                            showDatePickerFor(
+                                                                initialEpoch = draft.startEpochDay,
+                                                                maxEpoch = lastStartEpochDay - 15L,
+                                                            ) { picked ->
+                                                                pastCycles[idx] = draft.copy(startEpochDay = picked)
+                                                            }
+                                                        }
+                                                        .padding(horizontal = 6.dp, vertical = 14.dp)
+                                                        .testTag("onboarding_past_cycle_date_$idx"),
+                                                    contentAlignment = Alignment.CenterStart,
+                                                ) {
+                                                    Text(
+                                                        text = "Цикл ${idx + 1} · ${draftDate.formatShortRu()}",
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                    )
+                                                }
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    IconButton(
+                                                        onClick = {
+                                                            pastCycles[idx] = draft.copy(startEpochDay = draft.startEpochDay - 1L)
+                                                        },
+                                                        modifier = Modifier.testTag("onboarding_past_cycle_minus_$idx"),
+                                                    ) {
+                                                        Icon(Icons.Rounded.Remove, contentDescription = "Раньше на день")
+                                                    }
+                                                    IconButton(
+                                                        onClick = {
+                                                            if (draft.startEpochDay + 1L < lastStartEpochDay - 14L) {
+                                                                pastCycles[idx] = draft.copy(startEpochDay = draft.startEpochDay + 1L)
+                                                            }
+                                                        },
+                                                        modifier = Modifier.testTag("onboarding_past_cycle_plus_$idx"),
+                                                    ) {
+                                                        Icon(Icons.Rounded.Add, contentDescription = "Позже на день")
+                                                    }
+                                                    IconButton(
+                                                        onClick = { pastCycles.removeAt(idx) },
+                                                        modifier = Modifier.testTag("onboarding_past_cycle_remove_$idx"),
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.DeleteOutline,
+                                                            contentDescription = "Удалить цикл",
+                                                            tint = MaterialTheme.colorScheme.error,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    text = "Длительность: ${formatDaysCountRu(draft.periodLengthDays)}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    IconButton(
+                                                        onClick = {
+                                                            if (draft.periodLengthDays > CycleSettings.MIN_PERIOD_LENGTH) {
+                                                                pastCycles[idx] = draft.copy(periodLengthDays = draft.periodLengthDays - 1)
+                                                            }
+                                                        },
+                                                        modifier = Modifier.testTag("onboarding_past_len_minus_$idx"),
+                                                    ) {
+                                                        Icon(Icons.Rounded.Remove, contentDescription = "Меньше дней")
+                                                    }
+                                                    IconButton(
+                                                        onClick = {
+                                                            if (draft.periodLengthDays < CycleSettings.MAX_PERIOD_LENGTH) {
+                                                                pastCycles[idx] = draft.copy(periodLengthDays = draft.periodLengthDays + 1)
+                                                            }
+                                                        },
+                                                        modifier = Modifier.testTag("onboarding_past_len_plus_$idx"),
+                                                    ) {
+                                                        Icon(Icons.Rounded.Add, contentDescription = "Больше дней")
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (pastCycles.size < 6) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val earliest = minOf(
+                                                lastStartEpochDay,
+                                                pastCycles.minOfOrNull { it.startEpochDay } ?: lastStartEpochDay,
+                                            )
+                                            val suggestedStart = earliest - cycleLength.toLong()
+                                            pastCycles.add(
+                                                PastCycleDraft(
+                                                    id = nextDraftId++,
+                                                    startEpochDay = suggestedStart,
+                                                    periodLengthDays = periodLength,
+                                                )
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(18.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("onboarding_add_past_cycle_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CalendarToday,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(modifier = Modifier.size(8.dp))
+                                        Text(
+                                            if (pastCycles.isEmpty()) "Добавить прошлый цикл" else "Добавить ещё цикл (${pastCycles.size}/6)"
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         Surface(
                             shape = RoundedCornerShape(22.dp),
                             color = lunaColors.periodCardBg,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("onboarding_preview_card"),
                         ) {
                             Column(
                                 modifier = Modifier.padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Text(
-                                    text = "Автоматический расчёт",
+                                    text = if (previewSummary.analyzedCyclesCount > 0) {
+                                        "Индивидуальный расчёт (${previewSummary.analyzedCyclesCount} ц. · достоверность: ${previewSummary.confidence.titleRu})"
+                                    } else {
+                                        "Автоматический расчёт"
+                                    },
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.primary,
                                 )
                                 Text(
-                                    text = "Овуляция: ${previewSummary.ovulationDayInCycle}-й день цикла (${previewSummary.nextOvulationDate.formatDayMonthRu()})",
+                                    text = "Длина цикла: ${formatDaysCountRu(previewSummary.cycleLength)} · Овуляция ~ ${previewSummary.ovulationEarliestDayInCycle}–${previewSummary.ovulationLatestDayInCycle} дн.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(
-                                    text = "Следующая менструация: ${previewSummary.nextPeriodDate.formatShortRu()} (через ${formatDaysCountRu(previewSummary.daysUntilNextPeriod)})",
+                                    text = "Следующая менструация: ${previewSummary.nextPeriodDate.formatShortRu()} (±${previewSummary.periodUncertaintyDays} дн.)",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -365,14 +617,34 @@ fun OnboardingScreen(
 
                         Button(
                             onClick = {
-                                onComplete(
-                                    UserRole.OWNER,
-                                    cycleLength,
-                                    periodLength,
-                                    lastStartEpochDay,
-                                    ownerName,
-                                    "",
-                                )
+                                val pastIntervals = pastCycles
+                                    .map { draft ->
+                                        PeriodInterval(
+                                            startEpochDay = draft.startEpochDay,
+                                            endEpochDay = draft.startEpochDay + (draft.periodLengthDays.coerceIn(2, 10) - 1),
+                                        )
+                                    }
+                                    .sortedBy { it.startEpochDay }
+                                if (onCompleteWithHistory != null) {
+                                    onCompleteWithHistory(
+                                        UserRole.OWNER,
+                                        cycleLength,
+                                        periodLength,
+                                        lastStartEpochDay,
+                                        ownerName,
+                                        "",
+                                        pastIntervals,
+                                    )
+                                } else {
+                                    onComplete(
+                                        UserRole.OWNER,
+                                        cycleLength,
+                                        periodLength,
+                                        lastStartEpochDay,
+                                        ownerName,
+                                        "",
+                                    )
+                                }
                             },
                             shape = RoundedCornerShape(28.dp),
                             colors = ButtonDefaults.buttonColors(

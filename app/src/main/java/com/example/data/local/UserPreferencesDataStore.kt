@@ -14,6 +14,7 @@ import com.example.domain.calculator.CycleCalculator
 import com.example.domain.model.AppThemeMode
 import com.example.domain.model.CycleDate
 import com.example.domain.model.CycleSettings
+import com.example.domain.model.CycleTrackingMode
 import com.example.domain.model.UserRole
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -72,6 +73,7 @@ class UserPreferencesRepository(private val context: Context) {
         val CYCLE_LENGTH = intPreferencesKey("cycle_length")
         val PERIOD_LENGTH = intPreferencesKey("period_length")
         val LAST_PERIOD_START_EPOCH_DAY = longPreferencesKey("last_period_start_epoch_day")
+        val TRACKING_MODE = stringPreferencesKey("cycle_tracking_mode")
         val THEME_MODE = stringPreferencesKey("theme_mode")
 
         val NOTIFY_BEFORE_PERIOD = booleanPreferencesKey("notify_before_period")
@@ -121,6 +123,7 @@ class UserPreferencesRepository(private val context: Context) {
                 cycleLength = prefs[Keys.CYCLE_LENGTH] ?: CycleSettings.DEFAULT_CYCLE_LENGTH,
                 periodLength = prefs[Keys.PERIOD_LENGTH] ?: CycleSettings.DEFAULT_PERIOD_LENGTH,
                 lastPeriodStartEpochDay = prefs[Keys.LAST_PERIOD_START_EPOCH_DAY] ?: defaultStart,
+                trackingMode = CycleTrackingMode.fromCode(prefs[Keys.TRACKING_MODE]),
             ),
             themeMode = prefs[Keys.THEME_MODE]?.let { raw ->
                 AppThemeMode.entries.firstOrNull { it.name == raw }
@@ -200,6 +203,12 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.CYCLE_LENGTH] = safeCycle
             prefs[Keys.PERIOD_LENGTH] = safePeriod
             prefs[Keys.LAST_PERIOD_START_EPOCH_DAY] = lastPeriodStartEpochDay
+        }
+    }
+
+    suspend fun updateTrackingMode(mode: CycleTrackingMode) {
+        context.lunaDataStore.edit { prefs ->
+            prefs[Keys.TRACKING_MODE] = mode.code
         }
     }
 

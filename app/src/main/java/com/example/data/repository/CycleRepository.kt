@@ -32,16 +32,129 @@ class CycleRepository(
     val partnerSnapshotFlow: Flow<PartnerSnapshotEntity?> = dao.observeLatestPartnerSnapshot()
 
     suspend fun seedInitialPeriodIfNeeded(startEpochDay: Long, periodLength: Int) {
+        seedInitialPeriodsIfNeeded(
+            periods = listOf(
+                PeriodInterval(
+                    startEpochDay = startEpochDay,
+                    endEpochDay = startEpochDay + (periodLength.coerceIn(2, 10) - 1),
+                )
+            ),
+            fallbackStartEpochDay = startEpochDay,
+            periodLength = periodLength,
+        )
+    }
+
+    /**
+     * Сохраняет стартовую историю циклов, указанную при первом запуске.
+     * Не перезаписывает уже существующие записи, объединяет пересекающиеся интервалы
+     * и отбрасывает даты в будущем.
+     */
+    suspend fun seedInitialPeriodsIfNeeded(
+        periods: List<PeriodInterval>,
+        fallbackStartEpochDay: Long,
+        periodLength: Int,
+        today: CycleDate = CycleDate.today(),
+    ) {
         val existing = dao.getPeriodsOnce()
-        if (existing.isEmpty()) {
-            val safeLen = periodLength.coerceIn(2, 10)
+        if (existing.isNotEmpty()) return
+
+        val todayEpoch = today.toEpochDay()
+        val safeLen = periodLength.coerceIn(2, 10)
+        val raw = periods.ifEmpty {
+            listOf(PeriodInterval(fallbackStartEpochDay, fallbackStartEpochDay + (safeLen - 1)))
+        }
+        val normalized = raw
+            .filter { it.startEpochDay <= todayEpoch }
+            .map { interval ->
+                val start = interval.startEpochDay
+                val duration = (interval.endEpochDay - start + 1L).coerceIn(1L, 14L)
+                val end = minOf(start + (duration - 1L), todayEpoch)
+                PeriodInterval(start, maxOf(start, end))
+            }
+            .sortedBy { it.startEpochDay }
+
+        val merged = mutableListOf<PeriodInterval>()
+        for (item in normalized) {
+            val prev = merged.lastOrNull()
+            if (prev != null && item.startEpochDay <= prev.endEpochDay + 1L) {
+                merged[merged.lastIndex] = PeriodInterval(
+                    startEpochDay = prev.startEpochDay,
+                    endEpochDay = maxOf(prev.endEpochDay, item.endEpochDay),
+                )
+            } else {
+                merged.add(item)
+            }
+        }
+
+        val finalList = merged.ifEmpty {
+            val safeStart = minOf(fallbackStartEpochDay, todayEpoch)
+            listOf(PeriodInterval(safeStart, minOf(safeStart + (safeLen - 1), todayEpoch)))
+        }
+        finalList.forEach { interval ->
             dao.insertPeriod(
                 CyclePeriodEntity(
-                    startEpochDay = startEpochDay,
-                    endEpochDay = startEpochDay + (safeLen - 1),
+                    startEpochDay = interval.startEpochDay,
+                    endEpochDay = interval.endEpochDay,
                 )
             )
         }
+    }
+
+    /**
+     * Синхронизирует последний подтверждённый интервал с датой «Последнее начало» из настроек,
+     * не затрагивая более ранние циклы, заметки, настроение и водный баланс.
+     * Возвращает фактически применённую дату начала.
+     */
+    suspend fun updateLatestPeriodStart(
+        oldStartEpochDay: Long,
+        newStartEpochDay: Long,
+        periodLength: Int,
+        today: CycleDate = CycleDate.today(),
+    ): Long {
+        val todayEpoch = today.toEpochDay()
+        val safeNewStart = minOf(newStartEpochDay, todayEpoch)
+        if (oldStartEpochDay == safeNewStart) return safeNewStart
+
+        val existing = dao.getPeriodsOnce()
+        if (existing.isEmpty()) return safeNewStart
+
+        val target = existing.firstOrNull { it.startEpochDay == oldStartEpochDay }
+            ?: existing.filter { it.startEpochDay <= todayEpoch }.maxByOrNull { it.startEpochDay }
+            ?: return safeNewStart
+
+        if (target.startEpochDay == safeNewStart) return safeNewStart
+
+        val others = existing.filter { it.id != target.id }
+        val durationDays = (target.endEpochDay - target.startEpochDay + 1L)
+            .takeIf { it in 1L..14L }
+            ?: periodLength.toLong().coerceIn(2L, 10L)
+        val newEndEpoch = safeNewStart + (durationDays - 1L)
+        val collides = others.any { safeNewStart <= it.endEpochDay && newEndEpoch >= it.startEpochDay }
+        if (collides) return target.startEpochDay
+
+        dao.deletePeriodById(target.id)
+        dao.insertPeriod(
+            CyclePeriodEntity(
+                startEpochDay = safeNewStart,
+                endEpochDay = newEndEpoch,
+            )
+        )
+
+        // Очищаем старый флаг isPeriodDay на сдвинутых днях, чтобы календарь не оставлял «фантомные» дни
+        for (epoch in target.startEpochDay..target.endEpochDay) {
+            if (epoch in safeNewStart..newEndEpoch) continue
+            val log = dao.getDailyLog(epoch)
+            if (log != null && log.isPeriodDay) {
+                dao.upsertDailyLog(
+                    log.copy(
+                        isPeriodDay = false,
+                        flowCode = FlowIntensity.NONE.code,
+                        updatedAtMillis = System.currentTimeMillis(),
+                    )
+                )
+            }
+        }
+        return safeNewStart
     }
 
     suspend fun startPeriodToday(today: CycleDate = CycleDate.today()) {

@@ -22,6 +22,8 @@ import com.example.data.remote.ReleaseCheckOutcome
 import com.example.data.remote.SyncResult
 import com.example.data.remote.UpdateIntervalGuard
 import com.example.domain.calculator.CycleCalculator
+import com.example.domain.calculator.CycleInsights
+import com.example.domain.calculator.CycleInsightsAnalyzer
 import com.example.domain.calculator.DayLogSnapshot
 import com.example.domain.calculator.PeriodInterval
 import com.example.domain.model.AppThemeMode
@@ -29,6 +31,7 @@ import com.example.domain.model.CalendarDayInfo
 import com.example.domain.model.CycleAnalytics
 import com.example.domain.model.CycleDate
 import com.example.domain.model.CycleSummary
+import com.example.domain.model.CycleTrackingMode
 import com.example.domain.model.FlowIntensity
 import com.example.domain.model.HolidaySeasonPolicy
 import com.example.domain.model.MoodOption
@@ -101,6 +104,12 @@ data class LunaUiState(
         emptyList(),
         emptyList(),
     ),
+    val insights: CycleInsights = CycleInsightsAnalyzer.analyze(
+        settings = UserPreferences().cycleSettings,
+        confirmedIntervals = emptyList(),
+        logs = emptyList(),
+        summary = CycleCalculator.calculateSummary(UserPreferences().cycleSettings),
+    ),
     val partnerSnapshot: PartnerSnapshotEntity? = null,
     val transient: TransientUiState = TransientUiState(),
 ) {
@@ -137,10 +146,18 @@ class LunaViewModel(
             logsByEpochDay = logs,
             today = today,
         )
+        val logList = logs.values.toList()
         val analytics = CycleCalculator.calculateAnalytics(
             settings = prefs.cycleSettings,
             confirmedIntervals = periods,
-            logs = logs.values.toList(),
+            logs = logList,
+            today = today,
+        )
+        val insights = CycleInsightsAnalyzer.analyze(
+            settings = prefs.cycleSettings,
+            confirmedIntervals = periods,
+            logs = logList,
+            summary = summary,
             today = today,
         )
         LunaUiState(
@@ -153,6 +170,7 @@ class LunaViewModel(
             selectedDayLog = logs[transient.selectedCalendarDate.toEpochDay()],
             calendarDays = calendarDays,
             analytics = analytics,
+            insights = insights,
             partnerSnapshot = partnerSnapshot,
             transient = transient,
         )
@@ -170,6 +188,7 @@ class LunaViewModel(
         val cycleLength: Int,
         val periodLength: Int,
         val lastPeriodStartEpochDay: Long,
+        val trackingMode: CycleTrackingMode,
         val lastSentPeriodAlertAtMillis: Long,
         val periods: List<PeriodInterval>,
         val todayEpochDay: Long,
@@ -246,6 +265,7 @@ class LunaViewModel(
         cycleLength = prefs.cycleSettings.cycleLength,
         periodLength = prefs.cycleSettings.periodLength,
         lastPeriodStartEpochDay = prefs.cycleSettings.lastPeriodStartEpochDay,
+        trackingMode = prefs.cycleSettings.trackingMode,
         lastSentPeriodAlertAtMillis = prefs.lastSentPeriodAlertAtMillis,
         periods = periods,
         todayEpochDay = todayEpochDay,
@@ -397,17 +417,47 @@ class LunaViewModel(
         lastPeriodStartEpochDay: Long,
         ownerName: String,
         initialPairCode: String = "",
+        initialPastPeriods: List<PeriodInterval> = emptyList(),
     ) {
         viewModelScope.launch {
+            val todayEpoch = CycleDate.today().toEpochDay()
+            val safePeriodLen = periodLength.coerceIn(2, 10)
+            val allInitialPeriods = if (role == UserRole.OWNER) {
+                val latestInterval = PeriodInterval(
+                    startEpochDay = minOf(lastPeriodStartEpochDay, todayEpoch),
+                    endEpochDay = minOf(lastPeriodStartEpochDay, todayEpoch) + (safePeriodLen - 1),
+                )
+                (initialPastPeriods + latestInterval)
+                    .filter { it.startEpochDay <= todayEpoch }
+                    .distinctBy { it.startEpochDay }
+                    .sortedBy { it.startEpochDay }
+            } else {
+                emptyList()
+            }
+
+            val effectiveStart = allInitialPeriods.maxOfOrNull { it.startEpochDay } ?: lastPeriodStartEpochDay
+            val effectiveCycleLen = if (allInitialPeriods.size >= 2) {
+                CycleCalculator.analyzeCycleLengths(
+                    settings = com.example.domain.model.CycleSettings(cycleLength, safePeriodLen, effectiveStart),
+                    confirmedIntervals = allInitialPeriods,
+                ).effectiveCycleLength
+            } else {
+                cycleLength
+            }
+
             container.preferencesRepository.completeOnboarding(
                 role = role,
-                cycleLength = cycleLength,
-                periodLength = periodLength,
-                lastPeriodStartEpochDay = lastPeriodStartEpochDay,
+                cycleLength = effectiveCycleLen,
+                periodLength = safePeriodLen,
+                lastPeriodStartEpochDay = effectiveStart,
                 ownerName = ownerName,
             )
             if (role == UserRole.OWNER) {
-                container.cycleRepository.seedInitialPeriodIfNeeded(lastPeriodStartEpochDay, periodLength)
+                container.cycleRepository.seedInitialPeriodsIfNeeded(
+                    periods = allInitialPeriods,
+                    fallbackStartEpochDay = effectiveStart,
+                    periodLength = safePeriodLen,
+                )
             } else {
                 val cleanCode = initialPairCode.trim().uppercase()
                 if (cleanCode.isNotBlank()) {
@@ -530,9 +580,21 @@ class LunaViewModel(
         return buildString {
             appendLine("Отчёт цикла — приложение «Луна»")
             appendLine("Дата формирования: ${summary.today.formatShortRu()}")
-            appendLine("Текущий день цикла: ${summary.cycleDay} из ${summary.cycleLength} (${summary.currentPhase.titleRu})")
-            appendLine("Средняя длина цикла: ${formatDaysCountRu(analytics.averageCycleLength)}")
-            appendLine("Средняя длительность менструации: ${formatDaysCountRu(analytics.averagePeriodLength)}")
+            appendLine("Режим наблюдения: ${summary.trackingMode.titleRu}")
+            if (summary.isOvulationPredictionAvailable) {
+                appendLine("Текущий день цикла: ${summary.cycleDay} из ${summary.cycleLength} (${summary.currentPhase.titleRu})")
+                appendLine("Индивидуальная средняя длина: ${formatDaysCountRu(analytics.averageCycleLength)} (взвешенная: ${formatDaysCountRu(analytics.weightedCycleLength)})")
+                appendLine("Средняя длительность менструации: ${formatDaysCountRu(analytics.averagePeriodLength)}")
+                appendLine("Прогноз следующей менструации: ${summary.nextPeriodEarliestDate.formatShortRu()} — ${summary.nextPeriodLatestDate.formatShortRu()} (±${summary.periodUncertaintyDays} дн.)")
+                appendLine("Окно овуляции (оценка): ${summary.ovulationEarliestDayInCycle}–${summary.ovulationLatestDayInCycle} дн.")
+                appendLine("Фертильное окно (с неопределённостью): ${summary.fertileEarliestDayInCycle}–${summary.fertileLatestDayInCycle} дн.")
+                appendLine("Достоверность прогноза: ${summary.confidence.titleRu} (${summary.confidenceReasonRu})")
+                if (summary.hasTrendShift && summary.trendDescriptionRu.isNotBlank()) {
+                    appendLine("Тенденция: ${summary.trendDescriptionRu}")
+                }
+            } else {
+                appendLine(summary.limitationNoteRu)
+            }
             appendLine("Регулярность: ${analytics.regularity.titleRu}")
             if (analytics.minCycleLength != null && analytics.maxCycleLength != null) {
                 appendLine("Диапазон циклов: ${analytics.minCycleLength}–${analytics.maxCycleLength} дн.")
@@ -545,10 +607,27 @@ class LunaViewModel(
                     appendLine("• ${item.startDate.formatShortRu()} — ${item.endDate.formatShortRu()} (${item.periodLengthDays} дн.$cycleLen)")
                 }
             }
+            if (state.insights.medicalAlerts.isNotEmpty()) {
+                appendLine()
+                appendLine("На что обратить внимание:")
+                state.insights.medicalAlerts.forEach { alert ->
+                    appendLine("• ${alert.titleRu}: ${alert.descriptionRu}")
+                }
+            }
+            if (state.insights.symptomPatterns.isNotEmpty()) {
+                appendLine()
+                appendLine("Закономерности по записям:")
+                state.insights.symptomPatterns.forEach { pattern ->
+                    appendLine("• ${pattern.summaryRu}")
+                }
+            }
             if (analytics.topSymptoms.isNotEmpty()) {
                 appendLine()
                 appendLine("Частые ощущения: ${analytics.topSymptoms.joinToString(", ") { "${it.first.titleRu} (${it.second})" }}")
             }
+            appendLine()
+            appendLine("Важно: ${summary.limitationNoteRu}")
+            appendLine(state.insights.disclaimerRu)
         }.trim()
     }
 
@@ -599,11 +678,24 @@ class LunaViewModel(
 
     fun updateCycleSettings(cycleLength: Int, periodLength: Int, lastPeriodStartEpochDay: Long) {
         viewModelScope.launch {
+            val previousStart = container.preferencesRepository.getSnapshot().cycleSettings.lastPeriodStartEpochDay
+            val appliedStart = container.cycleRepository.updateLatestPeriodStart(
+                oldStartEpochDay = previousStart,
+                newStartEpochDay = lastPeriodStartEpochDay,
+                periodLength = periodLength,
+            )
             container.preferencesRepository.updateCycleSettings(
                 cycleLength = cycleLength,
                 periodLength = periodLength,
-                lastPeriodStartEpochDay = lastPeriodStartEpochDay,
+                lastPeriodStartEpochDay = appliedStart,
             )
+            pushOwnerStatusIfConfigured()
+        }
+    }
+
+    fun updateTrackingMode(mode: CycleTrackingMode) {
+        viewModelScope.launch {
+            container.preferencesRepository.updateTrackingMode(mode)
             pushOwnerStatusIfConfigured()
         }
     }
@@ -883,15 +975,20 @@ class LunaViewModel(
         val logs = container.cycleRepository.logsFlow.first()
         val summary = CycleCalculator.calculateSummary(prefs.cycleSettings, periods, today)
         val todayLog = logs[todayEpoch]
+        val suppressed = summary.trackingMode.predictionsSuppressed
         val payload = PartnerStatusPayload(
             ownerName = prefs.ownerName.ifBlank { "Любимая" },
-            cycleDay = if (prefs.sharePhaseWithPartner) summary.cycleDay else 0,
+            cycleDay = if (prefs.sharePhaseWithPartner && !suppressed) summary.cycleDay else 0,
             cycleLength = summary.cycleLength,
             periodLength = summary.periodLength,
-            phaseName = if (prefs.sharePhaseWithPartner) summary.currentPhase.titleRu else "Личный статус",
-            daysUntilNextPeriod = if (prefs.sharePhaseWithPartner) summary.daysUntilNextPeriod else -1,
-            daysUntilOvulation = if (prefs.sharePhaseWithPartner) summary.daysUntilOvulation else -1,
-            nextPeriodDateLabel = if (prefs.sharePhaseWithPartner) summary.nextPeriodDate.formatShortRu() else "",
+            phaseName = when {
+                !prefs.sharePhaseWithPartner -> "Личный статус"
+                suppressed -> summary.trackingMode.titleRu
+                else -> summary.currentPhase.titleRu
+            },
+            daysUntilNextPeriod = if (prefs.sharePhaseWithPartner && !suppressed) summary.daysUntilNextPeriod else -1,
+            daysUntilOvulation = if (prefs.sharePhaseWithPartner && !suppressed) summary.daysUntilOvulation else -1,
+            nextPeriodDateLabel = if (prefs.sharePhaseWithPartner && !suppressed) summary.nextPeriodDate.formatShortRu() else "",
             moods = if (prefs.shareMoodsWithPartner) todayLog?.moods?.map { it.code }.orEmpty() else emptyList(),
             symptoms = if (prefs.shareMoodsWithPartner) todayLog?.symptoms?.map { it.code }.orEmpty() else emptyList(),
             note = if (prefs.shareMoodsWithPartner) todayLog?.note.orEmpty() else "",

@@ -19,7 +19,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -38,9 +41,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.CycleRegularity
+import com.example.domain.model.PredictionConfidence
 import com.example.domain.model.formatDaysCountRu
 import com.example.ui.LunaUiState
 import com.example.ui.theme.LocalLunaColors
+import com.example.util.CyclePdfReportExporter
 import java.util.Locale
 
 @Composable
@@ -103,190 +108,314 @@ fun AnalysisScreen(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
+            val predictionsSuppressed = analytics.trackingMode.predictionsSuppressed
+            val insights = uiState.insights
+
+            if (insights.medicalAlerts.isNotEmpty()) {
+                MedicalAlertsCard(
+                    alerts = insights.medicalAlerts,
+                    disclaimerRu = insights.disclaimerRu,
+                )
+            }
+
+            if (predictionsSuppressed) {
                 Surface(
                     shape = RoundedCornerShape(22.dp),
                     color = lunaColors.cycleCardBg,
                     modifier = Modifier
-                        .weight(1f)
-                        .testTag("analysis_avg_cycle_card"),
+                        .fillMaxWidth()
+                        .testTag("analysis_mode_banner"),
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text("Средний цикл", style = MaterialTheme.typography.labelLarge)
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = formatDaysCountRu(analytics.averageCycleLength),
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = lunaColors.periodCardBg,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("analysis_avg_period_card"),
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text("Длительность", style = MaterialTheme.typography.labelLarge)
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = formatDaysCountRu(analytics.averagePeriodLength),
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = lunaColors.brightPeriodPink,
-                        )
-                    }
-                }
-            }
-
-            // Индекс регулярности цикла
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = when (analytics.regularity) {
-                    CycleRegularity.REGULAR -> lunaColors.ovulationContainer
-                    CycleRegularity.MODERATE -> lunaColors.fertileCardBg
-                    CycleRegularity.IRREGULAR -> lunaColors.periodCardBg
-                    CycleRegularity.INSUFFICIENT -> MaterialTheme.colorScheme.surface
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("analysis_regularity_card"),
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = "Регулярность: ${analytics.regularity.titleRu}",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = analytics.regularity.descriptionRu,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (analytics.minCycleLength != null && analytics.maxCycleLength != null) {
-                        Text(
-                            text = "Диапазон: от ${analytics.minCycleLength} до ${analytics.maxCycleLength} дн.",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-            }
-
-            // Текущая расчётная структура цикла
-            Card(
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        text = "Структура вашего цикла",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "Менструация: 1–${summary.periodLength} дн. · Овуляция: ${summary.ovulationDayInCycle}-й день · Фертильное окно: ${summary.fertileStartDayInCycle}–${summary.fertileEndDayInCycle} дн.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    val safeLen = summary.cycleLength.coerceAtLeast(1)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(14.dp)
-                            .clip(RoundedCornerShape(8.dp)),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        val periodWeight = summary.periodLength.toFloat() / safeLen
-                        val preOvulationWeight = ((summary.fertileStartDayInCycle - 1) - summary.periodLength)
-                            .coerceAtLeast(1).toFloat() / safeLen
-                        val fertileWeight = (summary.fertileEndDayInCycle - summary.fertileStartDayInCycle + 1)
-                            .coerceAtLeast(1).toFloat() / safeLen
-                        val lutealWeight = (safeLen - summary.fertileEndDayInCycle)
-                            .coerceAtLeast(1).toFloat() / safeLen
-
-                        Box(modifier = Modifier.weight(periodWeight).fillMaxSize().background(lunaColors.brightPeriodPink))
-                        Box(modifier = Modifier.weight(preOvulationWeight).fillMaxSize().background(lunaColors.cycleCardBg))
-                        Box(modifier = Modifier.weight(fertileWeight).fillMaxSize().background(lunaColors.ovulationAccent))
-                        Box(modifier = Modifier.weight(lutealWeight).fillMaxSize().background(lunaColors.fertileCardBg))
-                    }
-                }
-            }
-
-            // Прогноз на ближайшие 3 цикла
-            Card(
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("analysis_forecast_card"),
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CalendarMonth,
-                            contentDescription = null,
-                            tint = lunaColors.brightPeriodPink,
-                            modifier = Modifier.size(20.dp),
-                        )
                         Text(
-                            text = "Прогноз на 3 цикла вперёд",
+                            text = "Режим: ${analytics.trackingMode.titleRu}",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
+                            color = lunaColors.cycleHeadingColor,
+                        )
+                        Text(
+                            text = analytics.trackingMode.descriptionRu,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            text = analytics.limitationNoteRu,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-
-                    analytics.upcomingForecast.forEach { item ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column {
-                                    Text(
-                                        text = "${item.periodStartDate.formatDayMonthRu()} — ${item.periodEndDate.formatDayMonthRu()}",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    Text(
-                                        text = "Овуляция ~ ${item.ovulationDate.formatDayMonthRu()}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = lunaColors.ovulationAccent,
-                                    )
-                                }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = lunaColors.cycleCardBg,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("analysis_avg_cycle_card"),
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text("Средний цикл", style = MaterialTheme.typography.labelLarge)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = formatDaysCountRu(analytics.weightedCycleLength),
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            if (analytics.analyzedCyclesCount > 0) {
                                 Text(
-                                    text = "Цикл +${item.cycleIndex}",
-                                    style = MaterialTheme.typography.labelMedium,
+                                    text = "По ${analytics.analyzedCyclesCount} посл. циклам",
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
                     }
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = lunaColors.periodCardBg,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("analysis_avg_period_card"),
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text("Длительность", style = MaterialTheme.typography.labelLarge)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = formatDaysCountRu(analytics.averagePeriodLength),
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = lunaColors.brightPeriodPink,
+                            )
+                        }
+                    }
                 }
+
+                // Показатель достоверности прогноза и ограничения
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = when (analytics.confidence) {
+                        PredictionConfidence.HIGH -> lunaColors.ovulationContainer
+                        PredictionConfidence.MEDIUM -> lunaColors.fertileCardBg
+                        PredictionConfidence.LOW -> lunaColors.periodCardBg
+                        PredictionConfidence.NOT_APPLICABLE -> MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("analysis_confidence_card"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "Достоверность прогноза: ${analytics.confidence.titleRu}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        if (analytics.confidenceReasonRu.isNotBlank()) {
+                            Text(
+                                text = analytics.confidenceReasonRu,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (summary.periodUncertaintyDays > 0) {
+                            Text(
+                                text = "Погрешность даты начала: ±${summary.periodUncertaintyDays} дн. (${summary.nextPeriodEarliestDate.formatDayMonthRu()}–${summary.nextPeriodLatestDate.formatDayMonthRu()})",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        if (analytics.hasTrendShift && analytics.trendDescriptionRu.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = analytics.trendDescriptionRu,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(10.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            text = analytics.limitationNoteRu,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                // Индекс регулярности цикла
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = when (analytics.regularity) {
+                        CycleRegularity.REGULAR -> lunaColors.ovulationContainer
+                        CycleRegularity.MODERATE -> lunaColors.fertileCardBg
+                        CycleRegularity.IRREGULAR -> lunaColors.periodCardBg
+                        CycleRegularity.INSUFFICIENT -> MaterialTheme.colorScheme.surface
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("analysis_regularity_card"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "Регулярность: ${analytics.regularity.titleRu}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = analytics.regularity.descriptionRu,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (analytics.minCycleLength != null && analytics.maxCycleLength != null) {
+                            val variationPart = analytics.cycleVariationDays?.let { " · разброс ${formatDaysCountRu(it)}" }.orEmpty()
+                            Text(
+                                text = "Диапазон: ${analytics.minCycleLength}–${analytics.maxCycleLength} дн.$variationPart",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+
+                // Текущая расчётная структура цикла
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "Структура вашего цикла",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "Менструация: 1–${summary.periodLength} дн. · Овуляция ~ ${summary.ovulationEarliestDayInCycle}–${summary.ovulationLatestDayInCycle} дн. · Фертильное окно (с неопределённостью): ${summary.fertileEarliestDayInCycle}–${summary.fertileLatestDayInCycle} дн.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        val safeLen = summary.cycleLength.coerceAtLeast(1)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(14.dp)
+                                .clip(RoundedCornerShape(8.dp)),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            val periodDays = summary.periodLength.coerceAtLeast(0)
+                            val preOvulationDays = ((summary.fertileStartDayInCycle - 1) - summary.periodLength).coerceAtLeast(0)
+                            val fertileDays = (summary.fertileEndDayInCycle - summary.fertileStartDayInCycle + 1).coerceAtLeast(0)
+                            val lutealDays = (safeLen - summary.fertileEndDayInCycle).coerceAtLeast(0)
+
+                            if (periodDays > 0) {
+                                Box(modifier = Modifier.weight(periodDays.toFloat() / safeLen).fillMaxSize().background(lunaColors.brightPeriodPink))
+                            }
+                            if (preOvulationDays > 0) {
+                                Box(modifier = Modifier.weight(preOvulationDays.toFloat() / safeLen).fillMaxSize().background(lunaColors.cycleCardBg))
+                            }
+                            if (fertileDays > 0) {
+                                Box(modifier = Modifier.weight(fertileDays.toFloat() / safeLen).fillMaxSize().background(lunaColors.ovulationAccent))
+                            }
+                            if (lutealDays > 0) {
+                                Box(modifier = Modifier.weight(lutealDays.toFloat() / safeLen).fillMaxSize().background(lunaColors.fertileCardBg))
+                            }
+                        }
+                    }
+                }
+
+                // Прогноз на ближайшие 3 цикла
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("analysis_forecast_card"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CalendarMonth,
+                                contentDescription = null,
+                                tint = lunaColors.brightPeriodPink,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = "Прогноз на 3 цикла вперёд",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        if (summary.periodUncertaintyDays > 0) {
+                            Text(
+                                text = "Ожидаемый диапазон неопределённости: ±${summary.periodUncertaintyDays} дн. (пересчитывается после каждой новой записи).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        analytics.upcomingForecast.forEach { item ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = "${item.periodStartDate.formatDayMonthRu()} — ${item.periodEndDate.formatDayMonthRu()}",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = "Овуляция ~ ${item.ovulationDate.formatDayMonthRu()}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = lunaColors.ovulationAccent,
+                                        )
+                                    }
+                                    Text(
+                                        text = "Цикл +${item.cycleIndex}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                // Динамика циклов за 6–12 циклов и ретроспективная точность прогнозов
+                CycleTrendChartCard(trendPoints = insights.trendPoints)
+                ForecastAccuracyCard(accuracy = insights.forecastAccuracy)
+                SymptomPatternsCard(patterns = insights.symptomPatterns)
+                insights.painTrend?.let { PainTrendCard(painTrend = it) }
             }
 
             // История записанных циклов
@@ -437,6 +566,30 @@ fun AnalysisScreen(
                 }
             }
 
+            Button(
+                onClick = {
+                    CyclePdfReportExporter.exportAndShare(
+                        context = context,
+                        summary = summary,
+                        analytics = analytics,
+                        insights = insights,
+                    )
+                },
+                shape = RoundedCornerShape(22.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = lunaColors.brightPeriodPink,
+                    contentColor = lunaColors.onBrightPeriodPink,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("analysis_export_pdf_button"),
+            ) {
+                Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.size(8.dp))
+                Text("PDF-отчёт для гинеколога")
+            }
+
             OutlinedButton(
                 onClick = {
                     val report = onBuildReport()
@@ -459,7 +612,42 @@ fun AnalysisScreen(
             ) {
                 Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.size(8.dp))
-                Text("Выгрузить отчёт для врача или себя")
+                Text("Выгрузить текстовый отчёт")
+            }
+
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("analysis_medical_note_card"),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "Научные ориентиры и ограничения",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "По данным FIGO 2018, NCBI Endotext, Office on Women's Health, Mayo Clinic и NHS: у взрослых нормальная частота цикла составляет 24–38 дней (часто упоминается 21–35), кровотечение длится до 7–8 дней, а лютеиновая фаза относительно стабильна (~12–15 дней), тогда как фолликулярная фаза задаёт большую часть вариативности.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "Регулярным считается цикл с разбросом не более 7–9 дней. При циклах короче 21 или длиннее 38 дней, разбросе от 10 дней, кровотечении дольше 8 дней, межменструальных выделениях или сильной боли рекомендуется консультация врача.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "Календарный прогноз строится детерминированным алгоритмом только как справочный ориентир: он не подтверждает факт овуляции и не является надёжным методом предотвращения беременности.",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(16.dp))

@@ -174,6 +174,17 @@ fun LunaAppRoot(
                     ) { innerPadding ->
                         OnboardingScreen(
                             onComplete = viewModel::completeOnboarding,
+                            onCompleteWithHistory = { role, cycleLen, periodLen, lastStart, name, pairCode, past ->
+                                viewModel.completeOnboarding(
+                                    role = role,
+                                    cycleLength = cycleLen,
+                                    periodLength = periodLen,
+                                    lastPeriodStartEpochDay = lastStart,
+                                    ownerName = name,
+                                    initialPairCode = pairCode,
+                                    initialPastPeriods = past,
+                                )
+                            },
                             modifier = Modifier.padding(innerPadding),
                         )
                     }
@@ -355,6 +366,7 @@ private fun OwnerAppShell(
                                     }
                                 },
                                 onUpdateCycleSettings = viewModel::updateCycleSettings,
+                                onUpdateTrackingMode = viewModel::updateTrackingMode,
                                 onUpdateThemeMode = viewModel::updateThemeMode,
                                 onSetSilentUpdates = viewModel::setSilentUpdatesEnabled,
                                 onCheckUpdates = viewModel::checkUpdatesManually,

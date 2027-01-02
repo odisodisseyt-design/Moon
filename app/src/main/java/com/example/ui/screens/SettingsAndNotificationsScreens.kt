@@ -9,8 +9,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -65,6 +68,7 @@ import com.example.R
 import com.example.domain.model.AppThemeMode
 import com.example.domain.model.CycleDate
 import com.example.domain.model.CycleSettings
+import com.example.domain.model.CycleTrackingMode
 import com.example.domain.model.UserRole
 import com.example.domain.model.formatDaysCountRu
 import com.example.notifications.LunaNotificationHelper
@@ -74,6 +78,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     uiState: LunaUiState,
@@ -89,6 +94,7 @@ fun SettingsScreen(
     onSwitchRole: ((UserRole) -> Unit)? = null,
     onTogglePartnerAlerts: (Boolean) -> Unit = {},
     onOpenFeedback: (() -> Unit)? = null,
+    onUpdateTrackingMode: (CycleTrackingMode) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onBack)
@@ -262,6 +268,61 @@ fun SettingsScreen(
                     }
                 }
             } else {
+                // Режим наблюдения (особые физиологические режимы и контрацепция)
+                val selectedMode = prefs.cycleSettings.trackingMode
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.testTag("settings_tracking_mode_card"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "Режим наблюдения",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CycleTrackingMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = selectedMode == mode,
+                                    onClick = { onUpdateTrackingMode(mode) },
+                                    label = { Text(mode.shortTitleRu) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = lunaColors.activePillBg,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    ),
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("tracking_mode_chip_${mode.code}"),
+                                )
+                            }
+                        }
+                        Text(
+                            text = selectedMode.descriptionRu,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selectedMode.predictionsSuppressed) lunaColors.periodCardBg else lunaColors.cycleCardBg,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = selectedMode.limitationRu,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(12.dp),
+                            )
+                        }
+                    }
+                }
+
                 // Параметры цикла (только для режима девушки)
                 Card(
                     shape = RoundedCornerShape(24.dp),
@@ -277,6 +338,13 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                         )
+                        if (selectedMode.predictionsSuppressed) {
+                            Text(
+                                text = "В выбранном режиме прогнозы приостановлены. Значения сохраняются для возврата к обычному отслеживанию.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         StepperRow(
                             title = "Длительность цикла",
                             subtitle = "От 21 до 40 дней",

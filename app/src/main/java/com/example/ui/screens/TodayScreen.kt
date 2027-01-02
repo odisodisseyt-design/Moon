@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.domain.model.PainLevelHelper
+import com.example.domain.model.PredictionConfidence
 import com.example.domain.model.formatDaysCountRu
 import com.example.ui.LunaUiState
 import com.example.ui.ServerConnectionStatus
@@ -99,6 +100,7 @@ fun TodayScreen(
     val lunaColors = LocalLunaColors.current
     val summary = uiState.summary
     val todayLog = uiState.todayLog
+    val predictionsSuppressed = summary.trackingMode.predictionsSuppressed
 
     if (uiState.transient.isPeriodStartPromptVisible) {
         AlertDialog(
@@ -224,8 +226,31 @@ fun TodayScreen(
 
             Spacer(modifier = Modifier.height(22.dp))
 
-            // Центральный обратный отсчёт
-            if (summary.isPeriodActiveToday) {
+            // Центральный обратный отсчёт или спокойный заголовок особого режима
+            if (predictionsSuppressed) {
+                Text(
+                    text = "Режим наблюдения",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = summary.trackingMode.titleRu,
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = summary.trackingMode.descriptionRu,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 28.dp),
+                )
+            } else if (summary.isPeriodActiveToday) {
                 Text(
                     text = "Менструация",
                     style = MaterialTheme.typography.titleLarge,
@@ -240,7 +265,27 @@ fun TodayScreen(
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "${summary.nextOvulationDate.formatShortRu()} · Овуляция",
+                    text = "Овуляция ~ ${summary.ovulationEarliestDayInCycle}–${summary.ovulationLatestDayInCycle} дн. цикла",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else if (summary.lateDays > 0) {
+                Text(
+                    text = "Задержка",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = formatDaysCountRu(summary.lateDays),
+                    style = MaterialTheme.typography.displayLarge.copy(fontSize = 36.sp),
+                    color = lunaColors.brightPeriodPink,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Ожидались ${summary.nextPeriodDate.formatShortRu()} (±${summary.periodUncertaintyDays} дн.)",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -263,218 +308,321 @@ fun TodayScreen(
                     textAlign = TextAlign.Center,
                 )
                 Spacer(modifier = Modifier.height(6.dp))
+                val rangeLabel = if (summary.periodUncertaintyDays > 0) {
+                    " · ±${summary.periodUncertaintyDays} дн. (${summary.nextPeriodEarliestDate.formatDayMonthRu()}–${summary.nextPeriodLatestDate.formatDayMonthRu()})"
+                } else {
+                    ""
+                }
                 Text(
-                    text = "${summary.nextPeriodDate.formatShortRu()} · След. менст.",
+                    text = "${summary.nextPeriodDate.formatShortRu()}$rangeLabel",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 20.dp),
                 )
+            }
+
+            if (!predictionsSuppressed) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = when (summary.confidence) {
+                        PredictionConfidence.HIGH -> lunaColors.ovulationContainer
+                        PredictionConfidence.MEDIUM -> lunaColors.fertileCardBg
+                        PredictionConfidence.LOW -> lunaColors.periodCardBg
+                        PredictionConfidence.NOT_APPLICABLE -> MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    modifier = Modifier
+                        .padding(horizontal = 20.dp)
+                        .testTag("today_confidence_badge"),
+                ) {
+                    Text(
+                        text = "Достоверность: ${summary.confidence.titleRu}",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+                if (summary.hasTrendShift && summary.trendDescriptionRu.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = summary.trendDescriptionRu,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 24.dp),
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            // Яркая розовая кнопка-пилюля "Начало месячн." по центру и собачка-компаньон справа (как на референсе)
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp),
-            ) {
-                val buttonLabel = if (summary.isPeriodActiveToday) {
-                    "Закончились\nмесячн."
-                } else {
-                    "Начало\nмесячн."
-                }
-                if (maxWidth >= 404.dp) {
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        Button(
-                            onClick = onPeriodButtonClick,
-                            shape = RoundedCornerShape(30.dp),
-                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = lunaColors.brightPeriodPink,
-                                contentColor = lunaColors.onBrightPeriodPink,
-                            ),
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .width(164.dp)
-                                .height(58.dp)
-                                .testTag("today_period_action_button"),
-                        ) {
-                            Text(
-                                text = buttonLabel,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.Center,
-                                lineHeight = 19.sp,
-                                maxLines = 2,
-                            )
-                        }
-
-                        TodayPetCompanionWidget(
-                            petName = uiState.preferences.petName,
-                            accessory = PetAccessory.fromCode(uiState.preferences.petAccessory),
-                            moods = todayLog?.moods.orEmpty(),
-                            isPeriodActive = summary.isPeriodActiveToday,
-                            onOpenPetCare = onOpenPetCare,
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(top = 12.dp),
-                        )
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    ) {
-                        Button(
-                            onClick = onPeriodButtonClick,
-                            shape = RoundedCornerShape(30.dp),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = lunaColors.brightPeriodPink,
-                                contentColor = lunaColors.onBrightPeriodPink,
-                            ),
-                            modifier = Modifier
-                                .height(58.dp)
-                                .weight(1f, fill = false)
-                                .testTag("today_period_action_button"),
-                        ) {
-                            Text(
-                                text = buttonLabel,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.Center,
-                                lineHeight = 19.sp,
-                                maxLines = 2,
-                            )
-                        }
-
-                        TodayPetCompanionWidget(
-                            petName = uiState.preferences.petName,
-                            accessory = PetAccessory.fromCode(uiState.preferences.petAccessory),
-                            moods = todayLog?.moods.orEmpty(),
-                            isPeriodActive = summary.isPeriodActiveToday,
-                            onOpenPetCare = onOpenPetCare,
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Ряд из трёх пастельных карточек сводки (День цикла / След. менст. / След. овуляция)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                // Карточка 1: День цикла с кольцевым сегментным индикатором
-                Surface(
+            if (predictionsSuppressed) {
+                TodayPetCompanionWidget(
+                    petName = uiState.preferences.petName,
+                    accessory = PetAccessory.fromCode(uiState.preferences.petAccessory),
+                    moods = todayLog?.moods.orEmpty(),
+                    isPeriodActive = false,
+                    onOpenPetCare = onOpenPetCare,
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                Card(
                     shape = RoundedCornerShape(22.dp),
-                    color = lunaColors.cycleCardBg,
+                    colors = CardDefaults.cardColors(containerColor = lunaColors.cycleCardBg),
                     modifier = Modifier
-                        .width(136.dp)
-                        .height(164.dp)
-                        .testTag("summary_card_cycle_day"),
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .testTag("today_suppressed_mode_card"),
                 ) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(14.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            text = "День цикла",
+                            text = "Календарные прогнозы отключены",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = lunaColors.cycleHeadingColor,
-                            maxLines = 1,
+                        )
+                        Text(
+                            text = summary.limitationNoteRu,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            } else {
+                // Яркая розовая кнопка-пилюля "Начало месячн." по центру и собачка-компаньон справа (как на референсе)
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                ) {
+                    val buttonLabel = if (summary.isPeriodActiveToday) {
+                        "Закончились\nмесячн."
+                    } else {
+                        "Начало\nмесячн."
+                    }
+                    if (maxWidth >= 404.dp) {
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                onClick = onPeriodButtonClick,
+                                shape = RoundedCornerShape(30.dp),
+                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = lunaColors.brightPeriodPink,
+                                    contentColor = lunaColors.onBrightPeriodPink,
+                                ),
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .width(164.dp)
+                                    .height(58.dp)
+                                    .testTag("today_period_action_button"),
+                            ) {
+                                Text(
+                                    text = buttonLabel,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                    lineHeight = 19.sp,
+                                    maxLines = 2,
+                                )
+                            }
+
+                            TodayPetCompanionWidget(
+                                petName = uiState.preferences.petName,
+                                accessory = PetAccessory.fromCode(uiState.preferences.petAccessory),
+                                moods = todayLog?.moods.orEmpty(),
+                                isPeriodActive = summary.isPeriodActiveToday,
+                                onOpenPetCare = onOpenPetCare,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(top = 12.dp),
+                            )
+                        }
+                    } else {
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
-                        )
-                        CycleRingIndicator(
-                            cycleDay = summary.cycleDay,
-                            cycleLength = summary.cycleLength,
-                            periodLength = summary.periodLength,
-                            ovulationDay = summary.ovulationDayInCycle,
-                            periodColor = lunaColors.brightPeriodPink,
-                            ovulationColor = Color(0xFFF2C94C),
-                            trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-                            dotColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textColor = lunaColors.cycleHeadingColor,
-                        )
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        ) {
+                            Button(
+                                onClick = onPeriodButtonClick,
+                                shape = RoundedCornerShape(30.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = lunaColors.brightPeriodPink,
+                                    contentColor = lunaColors.onBrightPeriodPink,
+                                ),
+                                modifier = Modifier
+                                    .height(58.dp)
+                                    .weight(1f, fill = false)
+                                    .testTag("today_period_action_button"),
+                            ) {
+                                Text(
+                                    text = buttonLabel,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                    lineHeight = 19.sp,
+                                    maxLines = 2,
+                                )
+                            }
+
+                            TodayPetCompanionWidget(
+                                petName = uiState.preferences.petName,
+                                accessory = PetAccessory.fromCode(uiState.preferences.petAccessory),
+                                moods = todayLog?.moods.orEmpty(),
+                                isPeriodActive = summary.isPeriodActiveToday,
+                                onOpenPetCare = onOpenPetCare,
+                            )
+                        }
                     }
                 }
 
-                // Карточка 2: Следующая менструация
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = lunaColors.periodCardBg,
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Ряд из трёх пастельных карточек сводки (День цикла / След. менст. / След. овуляция)
+                Row(
                     modifier = Modifier
-                        .width(140.dp)
-                        .height(164.dp)
-                        .testTag("summary_card_next_period"),
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Box(modifier = Modifier.fillMaxSize().padding(14.dp)) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    // Карточка 1: День цикла с кольцевым сегментным индикатором
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = lunaColors.cycleCardBg,
+                        modifier = Modifier
+                            .width(136.dp)
+                            .height(164.dp)
+                            .testTag("summary_card_cycle_day"),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.SpaceBetween,
+                        ) {
                             Text(
-                                text = summary.nextPeriodDate.formatShortRu(),
+                                text = "День цикла",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onBackground,
+                                color = lunaColors.cycleHeadingColor,
+                                maxLines = 1,
+                                modifier = Modifier.fillMaxWidth(),
                             )
-                            Text(
-                                text = "След. менст.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            CycleRingIndicator(
+                                cycleDay = summary.cycleDay,
+                                cycleLength = summary.cycleLength,
+                                periodLength = summary.periodLength,
+                                fertileStartDay = summary.fertileStartDayInCycle,
+                                fertileEndDay = summary.fertileEndDayInCycle,
+                                periodColor = lunaColors.brightPeriodPink,
+                                ovulationColor = Color(0xFFF2C94C),
+                                trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                                dotColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textColor = lunaColors.cycleHeadingColor,
                             )
                         }
-                        DropletDecoration(
-                            color = lunaColors.brightPeriodPink.copy(alpha = 0.35f),
-                            modifier = Modifier
-                                .size(50.dp)
-                                .align(Alignment.BottomEnd),
-                        )
+                    }
+
+                    // Карточка 2: Следующая менструация
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = lunaColors.periodCardBg,
+                        modifier = Modifier
+                            .width(146.dp)
+                            .height(164.dp)
+                            .testTag("summary_card_next_period"),
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize().padding(14.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = summary.nextPeriodDate.formatShortRu(),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                )
+                                Text(
+                                    text = "След. менст.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (summary.periodUncertaintyDays > 0) {
+                                    Text(
+                                        text = "±${summary.periodUncertaintyDays} дн.",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = lunaColors.brightPeriodPink,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                            DropletDecoration(
+                                color = lunaColors.brightPeriodPink.copy(alpha = 0.35f),
+                                modifier = Modifier
+                                    .size(50.dp)
+                                    .align(Alignment.BottomEnd),
+                            )
+                        }
+                    }
+
+                    // Карточка 3: Расчётная овуляция / окно зачатия
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = lunaColors.fertileCardBg,
+                        modifier = Modifier
+                            .width(154.dp)
+                            .height(164.dp)
+                            .testTag("summary_card_ovulation"),
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize().padding(14.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = summary.nextOvulationDate.formatShortRu(),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                )
+                                Text(
+                                    text = if (summary.daysUntilOvulation == 0) {
+                                        "Овуляция ~ сегодня"
+                                    } else {
+                                        "Овуляция ~ через ${formatDaysCountRu(summary.daysUntilOvulation)}"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = "${summary.ovulationEarliestDayInCycle}–${summary.ovulationLatestDayInCycle} дн. цикла",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = lunaColors.ovulationAccent,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                            SproutDecoration(
+                                color = Color(0xFFE3B94F).copy(alpha = 0.45f),
+                                modifier = Modifier
+                                    .size(50.dp)
+                                    .align(Alignment.BottomEnd),
+                            )
+                        }
                     }
                 }
 
-                // Карточка 3: Расчётная овуляция / окно зачатия
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = lunaColors.fertileCardBg,
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = summary.limitationNoteRu,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
                     modifier = Modifier
-                        .width(144.dp)
-                        .height(164.dp)
-                        .testTag("summary_card_ovulation"),
-                ) {
-                    Box(modifier = Modifier.fillMaxSize().padding(14.dp)) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = summary.nextOvulationDate.formatShortRu(),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onBackground,
-                            )
-                            Text(
-                                text = if (summary.daysUntilOvulation == 0) {
-                                    "Овуляция сегодня"
-                                } else {
-                                    "Овуляция через ${formatDaysCountRu(summary.daysUntilOvulation)}"
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        SproutDecoration(
-                            color = Color(0xFFE3B94F).copy(alpha = 0.45f),
-                            modifier = Modifier
-                                .size(50.dp)
-                                .align(Alignment.BottomEnd),
-                        )
-                    }
-                }
+                        .padding(horizontal = 24.dp)
+                        .testTag("today_limitation_note"),
+                )
             }
 
             Spacer(modifier = Modifier.height(18.dp))
@@ -620,12 +768,12 @@ fun TodayScreen(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = summary.currentPhase.titleRu,
+                                text = if (predictionsSuppressed) summary.trackingMode.titleRu else summary.currentPhase.titleRu,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = "Ритм организма и забота о себе",
+                                text = if (predictionsSuppressed) "Забота о самочувствии" else "Ритм организма и забота о себе",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -633,7 +781,7 @@ fun TodayScreen(
                     }
 
                     Text(
-                        text = summary.currentPhase.bodyTipRu,
+                        text = if (predictionsSuppressed) summary.trackingMode.descriptionRu else summary.currentPhase.bodyTipRu,
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Surface(
@@ -642,7 +790,11 @@ fun TodayScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = summary.currentPhase.nutritionAndCareRu,
+                            text = if (predictionsSuppressed) {
+                                "Отмечайте настроение, симптомы, сон и воду — эти записи помогут наблюдать за самочувствием."
+                            } else {
+                                summary.currentPhase.nutritionAndCareRu
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(12.dp),
@@ -782,7 +934,11 @@ fun TodayScreen(
                         }
                         Text(
                             text = if (isPaired) {
-                                "Фаза «${summary.currentPhase.titleRu}»"
+                                if (predictionsSuppressed) {
+                                    "Режим «${summary.trackingMode.shortTitleRu}»"
+                                } else {
+                                    "Фаза «${summary.currentPhase.titleRu}»"
+                                }
                             } else {
                                 "Поделитесь фазой цикла и настроением по коду пары"
                             },
@@ -804,7 +960,8 @@ private fun CycleRingIndicator(
     cycleDay: Int,
     cycleLength: Int,
     periodLength: Int,
-    ovulationDay: Int,
+    fertileStartDay: Int,
+    fertileEndDay: Int,
     periodColor: Color,
     ovulationColor: Color,
     trackColor: Color,
@@ -844,8 +1001,11 @@ private fun CycleRingIndicator(
                 style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
             )
 
-            val fertileStartAngle = -90f + (((ovulationDay - 3).coerceAtLeast(1) - 1) / safeLen) * 360f
-            val fertileSweep = (5f / safeLen) * 360f
+            val safeFertileStart = fertileStartDay.coerceIn(1, cycleLength.coerceAtLeast(1))
+            val safeFertileEnd = fertileEndDay.coerceIn(safeFertileStart, cycleLength.coerceAtLeast(1))
+            val fertileDays = (safeFertileEnd - safeFertileStart + 1).coerceAtLeast(1)
+            val fertileStartAngle = -90f + ((safeFertileStart - 1) / safeLen) * 360f
+            val fertileSweep = (fertileDays / safeLen) * 360f
             drawArc(
                 color = ovulationColor,
                 startAngle = fertileStartAngle,
@@ -856,8 +1016,9 @@ private fun CycleRingIndicator(
                 style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
             )
 
-            // Маркер текущего дня цикла
-            val currentAngleDeg = -90.0 + ((cycleDay - 1).coerceAtLeast(0) / safeLen) * 360.0
+            // Маркер текущего дня цикла (при задержке фиксируем в конце круга)
+            val clampedOffset = (cycleDay - 1).coerceIn(0, cycleLength.coerceAtLeast(1))
+            val currentAngleDeg = -90.0 + (clampedOffset / safeLen) * 360.0
             val rad = currentAngleDeg * PI / 180.0
             val radius = arcSize.width / 2f
             val centerX = size.width / 2f
