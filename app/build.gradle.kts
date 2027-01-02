@@ -24,7 +24,7 @@ android {
     buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://jolly-mole-6573.a.tuna.free\"")
     // Параметры модуля «Обратная связь» (PulseHub)
     buildConfigField("String", "FEEDBACK_BASE_URL", "\"https://argo.tail7674fb.ts.net:8443\"")
-    buildConfigField("String", "FEEDBACK_APP_ID", "\"pulsehub\"")
+    buildConfigField("String", "FEEDBACK_APP_ID", "\"luna26\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

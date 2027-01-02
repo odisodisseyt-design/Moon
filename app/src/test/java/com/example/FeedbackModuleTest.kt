@@ -115,7 +115,7 @@ class FeedbackModuleTest {
                 }
             """.trimIndent(),
         )
-        val activeRes = activeClient.fetchPolicy("https://argo.tail7674fb.ts.net:8443", "pulsehub")
+        val activeRes = activeClient.fetchPolicy("https://argo.tail7674fb.ts.net:8443", "luna26")
         assertTrue(activeRes is PolicyLoadResult.Success)
         val policy = (activeRes as PolicyLoadResult.Success).policy
         assertTrue(policy.acceptingReports)
@@ -135,20 +135,20 @@ class FeedbackModuleTest {
                 }
             """.trimIndent(),
         )
-        val closedRes = closedClient.fetchPolicy("https://argo.tail7674fb.ts.net:8443", "pulsehub")
+        val closedRes = closedClient.fetchPolicy("https://argo.tail7674fb.ts.net:8443", "luna26")
         assertTrue(closedRes is PolicyLoadResult.Success)
         val closedPolicy = (closedRes as PolicyLoadResult.Success).policy
         assertEquals(false, closedPolicy.acceptingReports)
         assertEquals("Плановые работы до 18:00 МСК", closedPolicy.maintenanceMessage)
 
-        val offlineRes = failingIoApiClient().fetchPolicy("https://argo.tail7674fb.ts.net:8443", "pulsehub")
+        val offlineRes = failingIoApiClient().fetchPolicy("https://argo.tail7674fb.ts.net:8443", "luna26")
         assertTrue(offlineRes is PolicyLoadResult.Unavailable)
     }
 
     @Test
     fun `submit maps 200 201 400 403 429 and 503 status codes properly`() = runTest {
         val samplePayload = FeedbackSubmitRequest(
-            appId = "pulsehub",
+            appId = "luna26",
             type = "bug",
             message = "Не нажимается кнопка",
             senderName = "Оля",
@@ -196,7 +196,7 @@ class FeedbackModuleTest {
         val storage = FakeFeedbackStorage()
         val config = FeedbackConfig(
             baseUrl = "https://argo.tail7674fb.ts.net:8443",
-            appId = "pulsehub",
+            appId = "luna26",
             appVersion = "1.0.7",
         )
 
@@ -243,7 +243,7 @@ class FeedbackModuleTest {
         assertEquals("", storage.draft.senderName)
         assertEquals(1_700_000_123_456L, storage.lastSubmittedAtMillis)
         assertEquals(1, storage.generatedCount)
-        assertTrue(capturedJson.contains(""""appId":"pulsehub""""))
+        assertTrue(capturedJson.contains(""""appId":"luna26""""))
         assertTrue(capturedJson.contains(""""type":"feature""""))
         assertTrue(capturedJson.contains(""""senderId":"uuid-fixed-0001""""))
         assertTrue(capturedJson.contains(""""appVersion":"1.0.7""""))
